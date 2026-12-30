@@ -55,11 +55,38 @@ th{color:var(--muted);font-weight:500}
 .skill p{margin:2px 0 4px;font-size:14px}
 .skill a{font-size:13px;color:var(--muted)}
 h2,h3,.skill{scroll-margin-top:12px}
-/* Simulador */
-.exambar{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center;justify-content:space-between;border-bottom:1px solid var(--hair);padding-bottom:14px;margin-bottom:18px}
-.clock{font:500 14px var(--mono);font-variant-numeric:tabular-nums;background:var(--surface);border-radius:999px;padding:5px 12px}
-.clock.low{background:var(--bad-bg);color:var(--bad)}
+/* Simulador: disposición como la del demo del examen (herramientas, progreso, reloj, botones abajo a la izquierda) */
+.in-exam main{max-width:1280px;padding:0}
+.exam{display:grid;grid-template-columns:56px minmax(0,1fr);min-height:calc(100vh - 62px)}
+.exam.wide{grid-template-columns:184px minmax(0,1fr)}
+.rail{background:var(--surface);border-right:1px solid var(--hair);display:flex;flex-direction:column;gap:4px;padding:8px 6px}
+.tool{display:flex;align-items:center;gap:10px;border:0;border-radius:8px;padding:10px 6px;justify-content:center;color:var(--ink);text-decoration:none;font:500 13px var(--font)}
+.tool i{font-style:normal;font-size:17px;min-width:20px;text-align:center}
+.tool span{display:none}
+.wide .tool{justify-content:flex-start;padding:10px}.wide .tool span{display:inline}
+.stage{display:flex;flex-direction:column;padding:16px 24px;min-width:0}
+.exambar{display:flex;flex-wrap:wrap;gap:8px 24px;align-items:flex-start;justify-content:space-between;margin-bottom:14px}
+.exambar h2{margin:6px 0 0}
+.progress{display:flex;gap:10px;flex:1;justify-content:center;font-size:12px;color:var(--muted);min-width:260px;max-width:520px}
+.seg{min-width:52px}.seg.wide{flex:1}.seg .meter{margin:4px 0 0}
+.clockbox{text-align:right;margin-left:auto}
+.clock{font:500 22px var(--mono);font-variant-numeric:tabular-nums;color:var(--ink);display:block}
+.clock.low{color:var(--bad)}
+button.link{border:0;padding:0;border-radius:4px;color:var(--muted);font-size:12px;text-transform:uppercase;letter-spacing:.5px}
+button.link.qlink{text-align:left;text-transform:none;letter-spacing:0;font-size:14px;color:var(--ink)}
+.qbox{border:1px solid var(--hair);border-radius:12px;padding:22px;min-width:0}
+.split{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:16px;align-items:start}
+.casepane{border:1px solid var(--hair);border-radius:12px;padding:18px;max-height:70vh;overflow:auto;white-space:pre-line;background:var(--soft)}
+.casepane h3{margin-top:14px}
+.toc{display:flex;flex-direction:column;align-items:flex-start;gap:2px;border:1px solid var(--hair);border-radius:8px;padding:10px;white-space:normal}
+.toc button{border:0;padding:2px 0}
+.under{margin-top:18px;display:flex;flex-direction:column;align-items:flex-start;gap:10px}
+.notice{background:var(--warn-bg);border-radius:8px;padding:12px 16px;margin-bottom:12px}
+.filters{border:1px solid var(--hair);border-radius:8px;display:flex;flex-wrap:wrap;gap:8px 20px;margin:0 0 8px;padding:8px 12px}
+.tick{text-align:center;width:100px}
+.stem.plain{font-weight:400}
 .stem{white-space:pre-line;font-weight:500;color:var(--ink);font-size:16px}
+.opt b{color:var(--ink)}
 .opt{display:flex;gap:10px;align-items:flex-start;border:1px solid var(--hair);border-radius:8px;padding:12px 14px;margin-bottom:8px;cursor:pointer}
 .opt:has(input:checked){border-color:var(--mint-deep);background:var(--mint-bg)}
 .opt input{margin-top:4px}
@@ -73,14 +100,10 @@ pre select{font-family:var(--mono);font-size:12px;padding:2px 6px;border-color:v
 .chip button{padding:2px 10px}
 .slot{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px;align-items:center;margin-bottom:8px}
 .slot .zone{min-height:52px;padding:6px;cursor:pointer}
-.case{border:1px solid var(--hair);border-radius:12px;margin-bottom:18px;background:var(--soft)}
-.case .tabs{display:flex;flex-wrap:wrap;align-items:center;gap:4px;padding:10px;border-bottom:1px solid var(--hair)}
-.case .tabs button[aria-selected="true"]{background:var(--primary);color:var(--on-primary);border-color:var(--primary)}
-.case .body{padding:14px;white-space:pre-line}
 .explain{border-left:3px solid var(--mint);background:var(--soft);border-radius:0 8px 8px 0;padding:12px 16px;margin-top:16px}
-.navbar{display:flex;flex-wrap:wrap;gap:8px;justify-content:space-between;border-top:1px solid var(--hair);padding-top:16px;margin-top:22px}
-.qlist button{width:100%;text-align:left;display:flex;flex-wrap:wrap;justify-content:space-between;gap:8px;margin-bottom:6px;border-radius:8px}
+.navbar{display:flex;flex-wrap:wrap;gap:8px;margin-top:auto;padding-top:18px}
 textarea{width:100%}
 .modal{position:fixed;inset:0;background:rgba(0,0,0,.55);display:grid;place-items:center;padding:16px;z-index:10}
 .modal>div{background:var(--canvas);border:1px solid var(--hair);border-radius:12px;padding:24px;max-width:480px;width:100%}
 .score{font-size:3rem;font-weight:600;color:var(--ink);font-variant-numeric:tabular-nums}
+@media (max-width:640px){.exam,.exam.wide{grid-template-columns:minmax(0,1fr)}.rail{flex-direction:row;flex-wrap:wrap;border-right:0;border-bottom:1px solid var(--hair)}.stage{padding:12px}.qbox{padding:14px}.progress{order:3;min-width:0;flex-basis:100%}}

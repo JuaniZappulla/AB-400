@@ -10,14 +10,16 @@ const store = {
   get(k, d) { try { const v = localStorage.getItem(KEY + k); return v ? JSON.parse(v) : d; } catch (e) { return d; } },
   set(k, v) { try { localStorage.setItem(KEY + k, JSON.stringify(v)); } catch (e) { /* sin almacenamiento */ } }
 };
-let done = store.get(".done", {}), history_ = store.get(".history", []), S = store.get(".session", null);
+let done = store.get(".done", {}), history_ = store.get(".history", []), S = store.get(".session2", null);
 if (S && S.order.some(o => !BY[o.id])) S = null;
-let tick = null, caseTab = 0, picked = null, query = "";
+let tick = null, picked = null, query = "", filter = "all";
+let prefs = store.get(".prefs", {});
+if (prefs.theme) document.documentElement.dataset.theme = prefs.theme;
 
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 const shuffle = a => { a = a.slice(); for (let i = a.length - 1; i > 0; i--) { const j = Math.random() * (i + 1) | 0; [a[i], a[j]] = [a[j], a[i]]; } return a; };
 const unitUrl = ref => { const [m, u] = ref.split("/"); return `https://learn.microsoft.com/es-es/training/modules/${window.MODULES[m]}/${u}`; };
-const save = () => store.set(".session", S);
+const save = () => store.set(".session2", S);
 
 /* ───── Inicio ───── */
 function skillKeys(d) { const k = []; d.groups.forEach((g, gi) => g.items.forEach((_, i) => k.push(`${d.id}.${gi}.${i}`))); return k; }
@@ -78,6 +80,7 @@ function study() {
 }
 
 /* ───── Construcción de sesiones ───── */
+const INDEP = "Preguntas independientes", CASE = "Caso práctico";
 function instance(q) {
   const o = { id: q.id };
   if (q.t === "single") o.opts = shuffle(q.opts);
@@ -94,9 +97,8 @@ function startExam() {
     const fixed = cases.concat(series).filter(q => q.d === d).length;
     rest.push(...shuffle(QS.filter(q => q.d === d && !q.cs && !q.series)).slice(0, QUOTA[d] - fixed));
   }
-  const order = cases.map(q => ({ ...instance(q), sec: "Caso práctico" }))
-    .concat(shuffle(rest).map(q => ({ ...instance(q), sec: "Preguntas generales" })))
-    .concat(series.map(q => ({ ...instance(q), sec: "Serie Sí/No" })));
+  const order = shuffle(rest).concat(series).map(q => ({ ...instance(q), sec: INDEP }))
+    .concat(cases.map(q => ({ ...instance(q), sec: CASE })));
   begin({ kind: "Examen", order, endsAt: Date.now() + MINUTES * 60000 });
 }
 function startPractice(domain, count) {
@@ -105,8 +107,8 @@ function startPractice(domain, count) {
   begin({ kind: domain === "all" ? "Práctica: todos" : "Práctica: dominio " + domain, order, practice: true });
 }
 function begin(cfg) {
-  S = { ...cfg, i: 0, ans: {}, mark: {}, notes: {}, seen: {}, locked: {}, checked: {}, screen: "q", finished: false };
-  caseTab = 0; save(); render();
+  S = { ...cfg, i: 0, ans: {}, mark: {}, notes: {}, fb: {}, seen: {}, locked: {}, checked: {}, intro: {}, screen: "q", reviewing: false, finished: false };
+  save(); render(); scrollTo(0, 0);
 }
 
 /* ───── Puntuación ───── */
@@ -128,6 +130,7 @@ function complete(q, a) {
 }
 
 /* ───── Vista de una pregunta ───── */
+const LETTER = "ABCDEFGH";
 function body(o, a, reveal) {
   const q = BY[o.id], dis = reveal ? "disabled" : "";
   const stem = `<p class="stem">${esc(q.q)}</p>`;
@@ -137,7 +140,7 @@ function body(o, a, reveal) {
     return stem + (multi ? `<p class="muted">Elige ${q.ok.length}.</p>` : "") + opts.map((v, i) => {
       const on = multi ? (a || []).includes(v) : a === v;
       const cls = reveal ? (isOk(v) ? "ok" : on ? "no" : "") : "";
-      return `<label class="opt ${cls}"><input type="${multi ? "checkbox" : "radio"}" name="o" id="o${i}" data-opt="${i}" ${on ? "checked" : ""} ${dis}><span>${q.t === "yn" ? (v ? "Sí" : "No") : esc(v)}</span></label>`;
+      return `<label class="opt ${cls}"><input type="${multi ? "checkbox" : "radio"}" name="o" id="o${i}" data-opt="${i}" ${on ? "checked" : ""} ${dis}><b>${LETTER[i]}.</b><span>${q.t === "yn" ? (v ? "Sí" : "No") : esc(v)}</span></label>`;
     }).join("");
   }
   if (q.t === "hot") return stem + `<div class="scroll"><table><tr><th>Afirmación</th><th>Sí</th><th>No</th></tr>${q.rows.map((r, i) =>
@@ -146,7 +149,7 @@ function body(o, a, reveal) {
   if (q.t === "code") {
     let code = esc(q.code);
     o.blanks.forEach((opts, i) => {
-      code = code.replace(`{${i}}`, `<select id="c${i}" data-blank="${i}" aria-label="Hueco ${i + 1}" ${dis}><option value="">▼ elegir</option>${opts.map(v => `<option ${a && a[i] === v ? "selected" : ""}>${esc(v)}</option>`).join("")}</select>`);
+      code = code.replace(`{${i}}`, `<select id="c${i}" data-blank="${i}" aria-label="Hueco ${i + 1}" ${dis}><option value="">Elegir ▾</option>${opts.map(v => `<option ${a && a[i] === v ? "selected" : ""}>${esc(v)}</option>`).join("")}</select>`);
     });
     return stem + `<pre>${code}</pre>` + (reveal ? `<p class="muted">Correcto: ${q.blanks.map((b, i) => `${i + 1}) <code>${esc(b[0])}</code>`).join(" · ")}</p>` : "");
   }
@@ -154,7 +157,7 @@ function body(o, a, reveal) {
     const chosen = a || [], free = o.opts.filter(v => !chosen.includes(v));
     return stem + `<p class="muted">Arrastra o pulsa los ${q.steps.length} pasos correctos y ordénalos. No todos se usan.</p><div class="cols">
       <div><h3>Acciones</h3><div class="zone" data-drop="free">${free.map(v => `<button class="chip" draggable="${!reveal}" data-item="${o.opts.indexOf(v)}" data-add ${dis}>${esc(v)}</button>`).join("")}</div></div>
-      <div><h3>Tu respuesta</h3><div class="zone" data-drop="ans">${chosen.map((v, i) => `<div class="chip" draggable="${!reveal}" data-item="${o.opts.indexOf(v)}"><span>${i + 1}. ${esc(v)}</span>${reveal ? "" :
+      <div><h3>Área de respuesta</h3><div class="zone" data-drop="ans">${chosen.map((v, i) => `<div class="chip" draggable="${!reveal}" data-item="${o.opts.indexOf(v)}"><span>${i + 1}. ${esc(v)}</span>${reveal ? "" :
         `<span class="row" style="flex-wrap:nowrap"><button data-move="-1" data-pos="${i}" aria-label="Subir" ${i ? "" : "disabled"}>↑</button><button data-move="1" data-pos="${i}" aria-label="Bajar" ${i < chosen.length - 1 ? "" : "disabled"}>↓</button><button data-del="${i}" aria-label="Quitar">×</button></span>`}</div>`).join("")}</div></div></div>`
       + (reveal ? `<p class="muted">Orden correcto: ${q.steps.map((s, i) => `${i + 1}) ${esc(s)}`).join(" → ")}</p>` : "");
   }
@@ -167,56 +170,101 @@ function body(o, a, reveal) {
 function explain(q) {
   return `<div class="explain"><strong>Explicación.</strong> ${esc(q.ex)}<br><a href="${unitUrl(q.ref)}" target="_blank" rel="noopener">Repasar en Microsoft Learn</a></div>`;
 }
-function caseBlock(q) {
-  if (!q.cs) return "";
+function casePane(q) {
   const c = window.CASES[q.cs];
-  return `<div class="case"><div class="tabs" role="tablist"><strong style="margin-right:8px">${esc(c.title)}</strong>${c.tabs.map((t, i) => `<button role="tab" aria-selected="${i === caseTab}" data-tab="${i}">${esc(t[0])}</button>`).join("")}</div><div class="body">${esc(c.tabs[caseTab][1])}</div></div>`;
+  return `<aside class="casepane" aria-label="Información del caso"><nav class="toc"><strong>${esc(c.title)}</strong>${c.tabs.map((t, i) => `<button data-jump="case${i}">${i + 1}. ${esc(t[0])}</button>`).join("")}</nav>${c.tabs.map((t, i) => `<h3 id="case${i}">${esc(t[0])}</h3><p>${esc(t[1])}</p>`).join("")}</aside>`;
 }
 
 /* ───── Simulador ───── */
 function lobby() {
+  const nCase = QS.filter(q => q.cs).length, nSer = QS.filter(q => q.series).length, total = Object.values(QUOTA).reduce((a, b) => a + b, 0);
   $app.innerHTML = `<div class="panel"><h1>Practicar examen</h1><h2>Simulacro completo</h2>
-    <p>50 preguntas, ${MINUTES} minutos, repartidas según el peso de cada dominio. Tiene tres secciones: un caso práctico, preguntas generales y una serie Sí/No.</p>
-    <ul><li>Al pasar de sección no puedes volver a la anterior.</li><li>En la serie Sí/No no puedes volver a una pregunta ya contestada.</li><li>Si tomas una pausa, las preguntas vistas quedan bloqueadas y el reloj sigue.</li><li>No hay penalización por responder mal, así que contesta todo.</li></ul>
-    <button class="primary" data-act="exam">Comenzar simulacro</button></div>
+    <div class="scroll"><table><tr><th>Tiempo</th><td>${MINUTES} minutos</td></tr><tr><th>Preguntas</th><td>${total} en total</td></tr><tr><th>Preguntas independientes</th><td>${total - nCase} (incluye una serie Sí/No de ${nSer})</td></tr><tr><th>Caso práctico</th><td>1 (${nCase} preguntas)</td></tr></table></div>
+    <ul><li>Las preguntas se agrupan en secciones. No puedes volver a una sección terminada.</li><li>En la serie Sí/No la respuesta es obligatoria y no puedes volver atrás.</li><li>Si tomas una pausa, las preguntas vistas quedan bloqueadas y el reloj sigue.</li><li>No hay penalización por responder mal, así que contesta todo.</li></ul>
+    <button class="primary" data-act="exam">Comenzar</button></div>
     <div class="panel"><h2>Práctica con respuesta inmediata</h2><p>Sin reloj. Compruebas cada respuesta y lees la explicación.</p>
     <div class="row"><label for="pd">Dominio</label><select id="pd"><option value="all">Todos</option>${DOM.map(d => `<option value="${d.id}">${d.id}. ${esc(d.name)}</option>`).join("")}</select>
     <label for="pn">Preguntas</label><select id="pn"><option>10</option><option>20</option><option value="0">Todas</option></select>
     <button data-act="practice">Comenzar práctica</button></div></div>`;
 }
 const canVisit = j => j >= 0 && j < S.order.length && !S.locked[S.order[j].id] && (S.practice || S.order[j].sec === S.order[S.i].sec);
+const secItems = sec => S.order.filter(o => o.sec === sec);
+
+/* Marco común: herramientas a la izquierda, progreso y reloj arriba, botones abajo */
+function progressBar() {
+  if (S.practice) return "";
+  const cur = S.order[S.i].sec, inReview = S.screen === "review";
+  const seg = (sec, label) => {
+    const items = secItems(sec), at = S.order.indexOf(items[0]);
+    const n = sec === cur && !inReview ? items.indexOf(S.order[S.i]) + 1 : S.i >= at ? items.length : 0;
+    return `<div class="seg wide"><span>${label} (${n}/${items.length})</span><div class="meter"><i style="width:${100 * n / items.length}%"></i></div></div>
+      <div class="seg"><span>Revisión</span><div class="meter"><i style="width:${(inReview && sec === cur) || S.i >= at + items.length ? 100 : 0}%"></i></div></div>`;
+  };
+  return prefs.noprog ? "" : `<div class="progress">${seg(INDEP, "Independientes")}${seg(CASE, "Caso práctico")}</div>`;
+}
+function clockBox() {
+  if (S.practice) return "";
+  return `<div class="clockbox"><button class="link" data-act="toggleclock" aria-pressed="${!prefs.noclock}">Tiempo restante ${prefs.noclock ? "(mostrar)" : "(ocultar)"}</button><span class="clock" id="clock" role="timer" ${prefs.noclock ? "hidden" : ""}></span></div>`;
+}
+function frame(title, content, footer) {
+  const o = S.order[S.i], q = BY[o.id], inQ = S.screen === "q";
+  const tool = (act, icon, label, off) => `<button class="tool" data-act="${act}" ${off ? "disabled" : ""} title="${label}"><i aria-hidden="true">${icon}</i><span>${label}</span></button>`;
+  $app.innerHTML = `<div class="exam ${prefs.wide ? "wide" : ""}">
+    <div class="rail" role="toolbar" aria-label="Herramientas">
+      ${tool("togglerail", prefs.wide ? "«" : "»", "Contraer")}
+      ${tool("review", "☑", "Revisión", !inQ || (q.series && !S.practice))}
+      ${S.practice ? "" : tool("toggleprog", "◔", "Progreso") + tool("break", "❙❙", "Pausa", !inQ || q.series)}
+      ${tool("theme", "◐", "Tema")}
+      ${tool("help", "?", "Ayuda")}
+      ${S.practice ? tool("quit", "✕", "Salir") : `<a class="tool" href="https://learn.microsoft.com/es-es/power-platform/" target="_blank" rel="noopener" title="Microsoft Learn"><i aria-hidden="true">↗</i><span>Microsoft Learn</span></a>`}
+    </div>
+    <div class="stage">
+      <div class="exambar"><h2>${esc(title)}</h2>${progressBar()}${clockBox()}</div>
+      ${content}
+      <div class="navbar">${footer}</div>
+    </div></div>`;
+  save(); clock();
+}
+const INTROS = {
+  series: ["Instrucciones de la serie Sí/No", "Esta parte contiene preguntas con el mismo escenario y el mismo problema. Cada una propone una solución distinta y debes decidir si cumple el objetivo. Puede haber más de una que lo cumpla, o ninguna.\n\nDespués de responder no podrás volver, y estas preguntas no aparecen en la pantalla de revisión."],
+  case: ["Instrucciones del caso práctico", "Los casos prácticos no tienen un tiempo aparte: administra el reloj del examen.\n\nLa información del caso aparece junto a cada pregunta y puedes recorrerla con su índice. Léela antes de responder.\n\nAl terminar podrás revisar tus respuestas. Cuando salgas del caso no podrás volver."]
+};
+function introKey() { const o = S.order[S.i], q = BY[o.id]; return S.practice ? null : q.series ? "series" : o.sec === CASE ? "case" : null; }
 
 function question() {
   const o = S.order[S.i], q = BY[o.id], a = S.ans[o.id], reveal = !!S.checked[o.id];
+  const key = introKey();
+  if (key && !S.intro[key]) return frame(INTROS[key][0], `<div class="qbox"><p class="stem plain">${esc(INTROS[key][1])}</p></div>`, `<button class="primary" data-act="introdone">Siguiente ›</button>`);
   S.seen[o.id] = 1;
-  const inSec = S.order.filter(x => x.sec === o.sec), pos = inSec.indexOf(o) + 1;
-  const lastOfSec = S.i === S.order.length - 1 || S.order[S.i + 1].sec !== o.sec;
   const last = S.i === S.order.length - 1;
-  $app.innerHTML = `<div class="panel">
-    <div class="exambar"><div><strong>${esc(o.sec)}</strong> <span class="muted">Pregunta ${pos} de ${inSec.length}${S.practice ? "" : ` · ${S.i + 1}/${S.order.length} del examen`}</span></div>
-      <div class="row">${S.practice ? "" : `<span class="clock" id="clock" role="timer"></span>`}<label><input type="checkbox" id="mark" ${S.mark[o.id] ? "checked" : ""}> Marcar para revisar</label></div></div>
-    ${caseBlock(q)}<div id="qbody">${body(o, a, reveal)}</div>${reveal ? explain(q) : ""}
-    <details style="margin-top:14px"><summary class="muted">Dejar un comentario sobre esta pregunta</summary><textarea id="note" rows="2" aria-label="Comentario">${esc(S.notes[o.id] || "")}</textarea></details>
-    <div class="navbar"><div class="row">
-        <button data-act="review">Pantalla de revisión</button>
-        ${S.practice ? `<button data-act="quit">Salir</button>` : `<button data-act="break" ${q.series ? "disabled" : ""}>Tomar una pausa</button><a class="btn" href="https://learn.microsoft.com/es-es/power-platform/" target="_blank" rel="noopener">Microsoft Learn</a>`}
-      </div><div class="row">
-        <button data-act="prev" ${canVisit(S.i - 1) && !q.series ? "" : "disabled"}>Anterior</button>
-        ${S.practice && !reveal ? `<button class="primary" data-act="check" ${complete(q, a) ? "" : "disabled"}>Comprobar</button>` : ""}
-        <button class="${S.practice && !reveal ? "" : "primary"}" data-act="next">${last ? "Terminar" : lastOfSec && !S.practice ? "Cerrar sección" : "Siguiente"}</button>
-      </div></div></div>`;
-  save(); clock();
+  const content = `<div class="${q.cs ? "split" : ""}"><div class="qbox"><div id="qbody">${body(o, a, reveal)}</div>${reveal ? explain(q) : ""}
+      <div class="under">
+        <button data-act="reset" ${reveal || a === undefined ? "disabled" : ""}>↺ Reiniciar respuesta</button>
+        <div class="row">${q.series ? "" : `<label><input type="checkbox" id="mark" ${S.mark[o.id] ? "checked" : ""}> Revisar más tarde</label>`}
+        <label><input type="checkbox" id="fb" ${S.fb[o.id] ? "checked" : ""}> Dejar un comentario</label></div>
+        <textarea id="note" rows="2" aria-label="Comentario sobre la pregunta" ${S.fb[o.id] ? "" : "hidden"}>${esc(S.notes[o.id] || "")}</textarea>
+      </div></div>${q.cs ? casePane(q) : ""}</div>`;
+  const footer = `<button data-act="prev" ${canVisit(S.i - 1) && !q.series ? "" : "disabled"}>‹ Anterior</button>
+    ${S.practice && !reveal ? `<button class="primary" data-act="check" ${complete(q, a) ? "" : "disabled"}>Comprobar</button>` : ""}
+    <button class="${S.practice && !reveal ? "" : "primary"}" data-act="next">${S.practice && last ? "Terminar" : "Siguiente ›"}</button>
+    ${S.reviewing && !q.series ? `<button data-act="review">Volver a la revisión</button>` : ""}`;
+  frame(`Pregunta ${S.i + 1}`, content, footer);
 }
 function review() {
-  const sec = S.order[S.i].sec, items = S.order.map((o, i) => [o, i]).filter(([o]) => S.practice || o.sec === sec);
-  const flag = o => !complete(BY[o.id], S.ans[o.id]) ? `<span class="pill bad">Incompleta</span>` : `<span class="pill good">Respondida</span>`;
-  $app.innerHTML = `<div class="panel"><div class="exambar"><h2 style="margin:0">Revisión: ${esc(sec)}</h2>${S.practice ? "" : `<span class="clock" id="clock" role="timer"></span>`}</div>
-    <div class="qlist">${items.map(([o, i]) => `<button data-go="${i}" ${canVisit(i) && !BY[o.id].series ? "" : "disabled"}><span>Pregunta ${i + 1}: ${esc(BY[o.id].q.split("\n")[0].slice(0, 70))}…</span><span class="row">${S.mark[o.id] ? `<span class="pill warn">Marcada</span>` : ""}${S.locked[o.id] ? `<span class="pill">Bloqueada</span>` : ""}${flag(o)}</span></button>`).join("")}</div>
-    <div class="navbar"><button data-act="back">Volver a la pregunta</button><button class="primary" data-act="endsec">${items[items.length - 1][1] === S.order.length - 1 ? "Terminar y ver resultado" : "Cerrar sección y continuar"}</button></div></div>`;
-  clock();
+  const sec = S.order[S.i].sec;
+  const all = S.order.map((o, i) => [o, i]).filter(([o]) => (S.practice || o.sec === sec) && !BY[o.id].series);
+  const tests = { all: () => true, ans: ([o]) => complete(BY[o.id], S.ans[o.id]), un: ([o]) => !complete(BY[o.id], S.ans[o.id]), mark: ([o]) => S.mark[o.id] };
+  const labels = { all: "Todas", ans: "Respondidas", un: "Sin responder", mark: "Para revisar" };
+  const rows = all.filter(tests[filter]).map(([o, i]) => `<tr><td>${i + 1}</td><td><button class="link qlink" data-go="${i}" ${canVisit(i) ? "" : "disabled"}>${esc(BY[o.id].q.split("\n")[0].slice(0, 90))}…</button>${S.locked[o.id] ? ` <span class="pill">Bloqueada</span>` : ""}</td>
+    <td class="tick">${tests.ans([o]) ? "✓" : ""}</td><td class="tick">${tests.un([o]) ? "✓" : ""}</td><td class="tick">${S.mark[o.id] ? "✓" : ""}</td></tr>`).join("");
+  const final = S.practice || S.order.findIndex((o, i) => i > S.i && o.sec !== sec) < 0;
+  frame("Revisión de preguntas", `<div class="notice"><strong>Instrucciones</strong><br>Elige una pregunta de la tabla para volver a ella. Cuando termines, pulsa «${final ? "Terminar examen" : "Siguiente sección"}».</div>
+    <fieldset class="filters"><legend class="muted">Filtrar por</legend>${Object.keys(labels).map(k => `<label><input type="radio" name="f" data-filter="${k}" ${filter === k ? "checked" : ""}> ${labels[k]} (${all.filter(tests[k]).length})</label>`).join("")}</fieldset>
+    <div class="scroll"><table><tr><th>N.º</th><th>Pregunta</th><th>Respondida</th><th>Sin responder</th><th>Para revisar</th></tr>${rows || `<tr><td colspan="5" class="muted">No hay preguntas con este filtro.</td></tr>`}</table></div>`,
+    `<button class="primary" data-act="endsec">${final ? "Terminar examen" : "Siguiente sección →"}</button>`);
 }
 function paused() {
-  $app.innerHTML = `<div class="panel"><h2>Pausa</h2><p>El reloj sigue corriendo. Las preguntas que ya viste quedaron bloqueadas.</p><p class="clock" id="clock" role="timer"></p><button class="primary" data-act="resume">Volver al examen</button></div>`;
+  $app.innerHTML = `<div class="panel"><h2>Pausa</h2><p>El reloj sigue corriendo. Las preguntas que ya viste quedaron bloqueadas.</p><p><span class="clock" id="clock" role="timer"></span></p><button class="primary" data-act="resume">Volver al examen</button></div>`;
   clock();
 }
 function results() {
@@ -243,59 +291,86 @@ function clock() {
   if (!S || S.practice || S.finished) return;
   const paint = () => {
     const left = Math.max(0, Math.round((S.endsAt - Date.now()) / 1000)), el = document.getElementById("clock");
-    if (el) { el.textContent = `Tiempo restante ${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")}`; el.classList.toggle("low", left < 600); }
+    const two = n => String(n).padStart(2, "0");
+    if (el) { el.textContent = `${two(Math.floor(left / 3600))} : ${two(Math.floor(left / 60) % 60)} : ${two(left % 60)}`; el.classList.toggle("low", left < 600); }
     if (!left) { clearInterval(tick); finish(); }
   };
   tick = setInterval(paint, 1000); paint();
 }
 
 /* ───── Diálogo ───── */
-function ask(text, yes, fn) {
+function ask(title, text, yes, fn, no = "Cancelar") {
   $modal.hidden = false;
-  $modal.innerHTML = `<div role="dialog" aria-modal="true"><p>${esc(text)}</p><div class="row"><button class="primary" id="yes">${esc(yes)}</button><button id="no">Cancelar</button></div></div>`;
+  $modal.innerHTML = `<div role="dialog" aria-modal="true" aria-label="${esc(title)}"><h3>${esc(title)}</h3><p>${esc(text)}</p><div class="row"><button class="primary" id="yes">${esc(yes)}</button>${no ? `<button id="no">${esc(no)}</button>` : ""}</div></div>`;
   document.getElementById("yes").onclick = () => { closeModal(); fn(); };
-  document.getElementById("no").onclick = closeModal;
-  document.getElementById("no").focus();
+  if (no) document.getElementById("no").onclick = closeModal;
+  document.getElementById(no ? "no" : "yes").focus();
 }
 function closeModal() { $modal.hidden = true; $modal.innerHTML = ""; }
 
+const HELP = {
+  single: "Elige una sola respuesta.", multi: "Elige la cantidad de respuestas que indica la pregunta.",
+  yn: "Decide si la solución propuesta cumple el objetivo. La respuesta es obligatoria.",
+  order: "Pasa al área de respuesta solo las acciones correctas y ordénalas. Puedes arrastrarlas o usar los botones.",
+  match: "Arrastra cada opción a su destino, o púlsala y luego pulsa el destino.",
+  hot: "Marca Sí o No en cada afirmación. Cada fila puntúa por separado.", code: "Elige un valor en cada lista desplegable del código."
+};
+
 /* ───── Acciones ───── */
 function go(j) { S.i = j; S.screen = "q"; picked = null; save(); render(); scrollTo(0, 0); }
+function toReview() { S.screen = "review"; S.reviewing = true; filter = "all"; save(); render(); scrollTo(0, 0); }
 function endSection() {
   const sec = S.order[S.i].sec, next = S.order.findIndex((o, i) => i > S.i && o.sec !== sec);
   const open = S.order.filter(o => (S.practice || o.sec === sec) && !complete(BY[o.id], S.ans[o.id])).length;
-  const warn = open ? ` Quedan ${open} sin completar.` : "";
-  if (S.practice || next < 0) return ask("¿Terminar y ver el resultado?" + warn, "Terminar", finish);
-  ask("No podrás volver a esta sección." + warn, "Cerrar sección", () => { S.order.filter(o => o.sec === sec).forEach(o => S.locked[o.id] = 1); go(next); });
+  const warn = open ? ` Tienes ${open} sin completar.` : "";
+  const last = S.practice || next < 0;
+  ask("¿Seguro?", (last ? "Vas a terminar y ver el resultado." : "Vas a cerrar esta sección y no podrás cambiar sus respuestas.") + warn, "Sí", () => {
+    if (last) return finish();
+    secItems(sec).forEach(o => S.locked[o.id] = 1); S.reviewing = false; go(next);
+  });
 }
 function next() {
-  const o = S.order[S.i], q = BY[o.id], j = S.i + 1;
+  const o = S.order[S.i], q = BY[o.id];
   const advance = () => {
-    if (q.series) S.locked[o.id] = 1;
-    if (j >= S.order.length || (!S.practice && S.order[j].sec !== o.sec)) return q.series || S.practice ? finishOrReview() : (S.screen = "review", save(), render());
-    let k = j; while (k < S.order.length && S.locked[S.order[k].id]) k++;
-    k < S.order.length ? go(k) : finishOrReview();
+    if (q.series && !S.practice) S.locked[o.id] = 1;
+    let k = S.i + 1;
+    while (k < S.order.length && S.order[k].sec === o.sec && S.locked[S.order[k].id]) k++;
+    if (k < S.order.length && S.order[k].sec === o.sec) return go(k);
+    S.practice ? endSection() : toReview();
   };
-  const finishOrReview = () => S.practice ? endSection() : finish();
-  if (q.series) return ask(S.ans[o.id] === undefined ? "No respondiste y no podrás volver. ¿Continuar?" : "No podrás volver a esta pregunta. ¿Continuar?", "Continuar", advance);
+  if (!S.practice && !complete(q, S.ans[o.id])) {
+    if (q.series) return ask("Falta tu respuesta", "Debes responder antes de continuar. Después no podrás volver a esta pregunta.", "Aceptar", () => {}, "");
+    return ask("Pregunta incompleta", "No elegiste respuesta o faltan selecciones. Pulsa Aceptar para seguir o Cancelar para quedarte.", "Aceptar", advance);
+  }
   advance();
 }
+const pref = (k, v) => { prefs[k] = v; store.set(".prefs", prefs); render(); };
 const actions = {
   exam: () => startExam(),
   practice: () => startPractice(document.getElementById("pd").value, +document.getElementById("pn").value),
+  introdone: () => { S.intro[introKey()] = 1; go(S.i); },
   prev: () => canVisit(S.i - 1) && go(S.i - 1),
   next,
+  reset: () => { setAnswer(undefined); picked = null; render(); },
   check: () => { S.checked[S.order[S.i].id] = 1; render(); },
-  review: () => { S.screen = "review"; save(); render(); },
-  back: () => { S.screen = "q"; save(); render(); },
+  review: toReview,
   endsec: endSection,
-  break: () => ask("El reloj seguirá corriendo y no podrás volver a las preguntas ya vistas.", "Iniciar pausa", () => { Object.keys(S.seen).forEach(id => S.locked[id] = 1); S.screen = "break"; save(); render(); }),
+  togglerail: () => pref("wide", !prefs.wide),
+  toggleclock: () => pref("noclock", !prefs.noclock),
+  toggleprog: () => pref("noprog", !prefs.noprog),
+  theme: () => {
+    const dark = document.documentElement.dataset.theme ? document.documentElement.dataset.theme === "dark" : matchMedia("(prefers-color-scheme: dark)").matches;
+    document.documentElement.dataset.theme = dark ? "light" : "dark";
+    pref("theme", dark ? "light" : "dark");
+  },
+  help: () => ask("Ayuda", S.screen === "review" ? "Elige una pregunta para volver a ella o cierra la sección." : HELP[BY[S.order[S.i].id].t], "Aceptar", () => {}, ""),
+  break: () => ask("Tomar una pausa", "El reloj seguirá corriendo y no podrás volver a las preguntas ya vistas.", "Iniciar pausa", () => { Object.keys(S.seen).forEach(id => S.locked[id] = 1); S.screen = "break"; S.reviewing = false; save(); render(); }),
   resume: () => {
-    let k = S.order.findIndex(o => !S.locked[o.id]);
+    const k = S.order.findIndex(o => !S.locked[o.id]);
     if (k < 0) return finish();
     go(k);
   },
-  quit: () => { const out = () => { S = null; save(); render(); scrollTo(0, 0); }; S.finished ? out() : ask("Se perderá esta práctica. ¿Salir?", "Salir", out); }
+  quit: () => { const out = () => { S = null; save(); render(); scrollTo(0, 0); }; S.finished ? out() : ask("Salir", "Se perderá esta práctica.", "Salir", out); }
 };
 
 /* Cambios de respuesta */
@@ -304,6 +379,7 @@ function redraw() {
   const o = S.order[S.i];
   document.getElementById("qbody").innerHTML = body(o, S.ans[o.id], !!S.checked[o.id]);
   refreshCheck();
+  const r = document.querySelector('[data-act="reset"]'); if (r) r.disabled = S.ans[o.id] === undefined;
 }
 function refreshCheck() { const b = document.querySelector('[data-act="check"]'); if (b) b.disabled = !complete(BY[S.order[S.i].id], S.ans[S.order[S.i].id]); }
 function place(item, target) {
@@ -327,7 +403,6 @@ $app.addEventListener("click", e => {
   if (t.dataset.act) return actions[t.dataset.act]();
   if (t.dataset.jump) { const h = document.getElementById(t.dataset.jump); if (h) h.scrollIntoView(); return; }
   if (t.dataset.go !== undefined) return go(+t.dataset.go);
-  if (t.dataset.tab !== undefined) { caseTab = +t.dataset.tab; return render(); }
   if (!active()) return;
   const id = S.order[S.i].id;
   if (t.dataset.move) { const a = S.ans[id].slice(), i = +t.dataset.pos, j = i + +t.dataset.move; [a[i], a[j]] = [a[j], a[i]]; setAnswer(a); return redraw(); }
@@ -348,7 +423,9 @@ $app.addEventListener("keydown", e => {
 $app.addEventListener("change", e => {
   const t = e.target; if (!S || S.finished || location.hash !== "#simulador") return;
   const o = S.order[S.i]; if (!o) return;
+  if (t.dataset.filter) { filter = t.dataset.filter; return render(); }
   if (t.id === "mark") { if (t.checked) S.mark[o.id] = 1; else delete S.mark[o.id]; return save(); }
+  if (t.id === "fb") { if (t.checked) S.fb[o.id] = 1; else delete S.fb[o.id]; document.getElementById("note").hidden = !t.checked; return save(); }
   if (!active()) return;
   const q = BY[o.id];
   if (t.dataset.opt !== undefined) {
@@ -361,6 +438,7 @@ $app.addEventListener("change", e => {
     setAnswer(a);
   } else return;
   refreshCheck();
+  const r = document.querySelector('[data-act="reset"]'); if (r) r.disabled = false;
 });
 $app.addEventListener("input", e => { if (e.target.id === "note" && S) { S.notes[S.order[S.i].id] = e.target.value; save(); } });
 $app.addEventListener("dragstart", e => { const c = e.target.closest("[data-item]"); if (c) e.dataTransfer.setData("text/plain", c.dataset.item); });
@@ -378,6 +456,7 @@ function render() {
   const page = location.hash === "#estudio" ? "estudio" : location.hash === "#simulador" ? "simulador" : "inicio";
   document.querySelectorAll("#nav a").forEach(a => a.getAttribute("href") === "#" + page ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current"));
   clearInterval(tick);
+  document.body.classList.toggle("in-exam", page === "simulador" && !!S && !S.finished);
   if (S && !S.practice && !S.finished && Date.now() >= S.endsAt) return finish();
   if (page === "inicio") home();
   else if (page === "estudio") study();
