@@ -9,6 +9,12 @@ const O = (d, ref, q, steps, bad, ex) => add({ t: "order", d, ref, q, steps, bad
 const T = (d, ref, q, pairs, extraOpts, ex) => add({ t: "match", d, ref, q, pairs, extraOpts, ex });
 const Y = (d, ref, q, rows, ex) => add({ t: "hot", d, ref, q, rows, ex });
 const C = (d, ref, q, code, blanks, ex) => add({ t: "code", d, ref, q, code, blanks, ex });
+// Active screen con desplegables: cada fila es [etiqueta, [correcta, ...otras]]
+const D = (d, ref, q, rows, ex) => add({ t: "drop", d, ref, q, labels: rows.map(r => r[0]), blanks: rows.map(r => r[1]), ex });
+// Active screen sobre una ventana simulada: campos { label, text } fijos, { label, opts } desplegable o { label, radio }; la primera es la correcta
+const W = (d, ref, q, win, ex) => add({ t: "screen", d, ref, q, win, ex });
+// Hot area: se hace clic sobre una zona (fila, pestaña o línea) de una ventana simulada
+const H = (d, ref, q, win, correct, ex) => add({ t: "area", d, ref, q, win, correct, ex });
 
 /* ───────── Dominio 1 ───────── */
 S(1, "arc/3-decide-business-logic-data-placement",
@@ -318,14 +324,143 @@ S(4, "con/2-create-custom-connector-existing-api-definition",
 
 /* ───────── Caso práctico ───────── */
 window.CASES = { clinic: { title: "Caso: Clínicas Robledo", tabs: [
-  ["Resumen", "Clínicas Robledo gestiona turnos y equipamiento médico en 12 sedes. Usa Dataverse con una app model-driven. El inventario oficial sigue en un ERP externo con una API REST protegida por Microsoft Entra ID."],
-  ["Requisitos", "R1. Ver el inventario del ERP como filas relacionables con los pedidos, sin copiar datos.\nR2. Un pedido nunca puede superar el presupuesto de la sede, se cree desde donde se cree.\nR3. Cada pedido aprobado debe entrar en una cola que un proceso de compras consume cuando está disponible.\nR4. El paso a producción requiere aprobación."],
-  ["Restricciones", "No se almacenan secretos en código ni en Dataverse. Se prefiere la opción con menos mantenimiento que cumpla el requisito."]
+  ["Visión general", "Clínicas Robledo gestiona turnos y equipamiento médico en 12 sedes con unos 900 usuarios. Cada sede tiene un presupuesto anual de compras."],
+  ["Entorno actual", "Aplicación: app model-driven sobre Dataverse, con un entorno de desarrollo, uno de pruebas y uno de producción.\nInventario: el sistema oficial es un ERP externo con una API REST protegida por Microsoft Entra ID y descrita con OpenAPI 2.0.\nIntegraciones: un portal de proveedores crea pedidos por la Web API."],
+  ["Planteamiento del problema", "Hoy se copian existencias a mano, algunos pedidos superan el presupuesto y los cambios se hacen directamente en producción."],
+  ["Requisitos funcionales", "R1. Ver el inventario del ERP como filas relacionables con los pedidos, sin copiar datos.\nR2. Un pedido nunca puede superar el presupuesto de la sede, se cree desde donde se cree.\nR3. Cada pedido aprobado debe entrar en una cola que un proceso de compras consume cuando está disponible.\nR4. El paso a producción requiere aprobación."],
+  ["Requisitos técnicos", "No se almacenan secretos en código ni en Dataverse. Las URL cambian por entorno. Se prefiere la opción con menos mantenimiento que cumpla el requisito."]
 ]}};
 S(1, "arc/3-decide-business-logic-data-placement", "¿Qué solución cumple R1?", ["Tabla virtual", "Tabla estándar con importación nocturna", "Tabla elástica", "Conector llamado desde cada formulario"], "La tabla virtual muestra el dato externo como fila relacionable sin copiarlo.", { cs: "clinic" });
-S(3, "plg/2-demonstrate-event-execution-pipeline-stages", "¿Qué implementas para R2?", ["Complemento síncrono sobre los pedidos", "Script de cliente en el formulario", "Flujo que anule pedidos excedidos", "Columna obligatoria"], "Debe cumplirse en todos los canales y antes de guardar.", { cs: "clinic" });
+S(3, "plg/2-demonstrate-event-execution-pipeline-stages", "¿Qué implementas para R2?", ["Complemento síncrono sobre los pedidos", "Script de cliente en el formulario", "Flujo que anule pedidos excedidos", "Columna obligatoria"], "Debe cumplirse en todos los canales (también el portal) y antes de guardar.", { cs: "clinic" });
 S(4, "evt/5-recommend-listening-options", "¿Qué destino eliges para R3?", ["Azure Service Bus", "Webhook", "Azure Event Hubs", "Correo al área de compras"], "Un consumidor, cola duradera y sin respuesta síncrona.", { cs: "clinic" });
+T(1, "alm/3-create-use-environment-variables", "Relaciona cada necesidad del equipo con el elemento que debes usar.",
+ [["La URL base del ERP, distinta en cada entorno", "Variable de entorno de texto"],
+  ["El secreto de cliente que no puede guardarse en Dataverse", "Variable de entorno de tipo secreto (Azure Key Vault)"],
+  ["Llamar a la API REST del ERP desde un flujo", "Conector personalizado"]],
+ ["Tabla elástica", "Valor fijo dentro del flujo"], "La definición viaja con la solución; el valor y el secreto se resuelven en cada entorno.");
+Object.assign(Q[Q.length - 1], { cs: "clinic", leftHead: "Elementos", rightHead: "Necesidad" });
+M(4, "con/3-implement-authentication-custom-connectors", "Vas a crear el conector para el ERP. ¿Qué dos acciones realizas? (Elige 2.)",
+ ["Importar la definición OpenAPI del ERP", "Configurar la autenticación OAuth 2.0 con Microsoft Entra ID"],
+ ["Elegir «Sin autenticación» y filtrar por IP en la app", "Escribir cada operación a mano en una tabla virtual", "Guardar el secreto en una columna de texto"],
+ "Ya existe la definición y la API se protege con Entra ID.", { cs: "clinic" });
 S(1, "alm/4-implement-extend-power-platform-pipelines", "¿Cómo cumples R4 con el menor mantenimiento?", ["Canalizaciones de Power Platform con una extensión de aprobación", "Exportar e importar a mano tras un correo", "Editar directamente en producción", "Un script propio sin control de versiones"], "Las canalizaciones ofrecen el punto de aprobación integrado.", { cs: "clinic" });
+
+/* ───────── Active screen (ventanas y desplegables) ───────── */
+W(3, "plg/5-register-plug-in-components-registration-tool",
+ "Registras un complemento que debe rechazar un cambio de estado de un contrato cuando no hay presupuesto. Debe cancelar antes de que empiece la transacción y no ejecutarse por cambios en otras columnas. Configura el paso.",
+ { title: "Register New Step", fields: [
+  { label: "Message", opts: ["Update", "Create", "Delete", "Retrieve"] },
+  { label: "Primary Entity", text: "contoso_contract" },
+  { label: "Filtering Attributes", opts: ["statuscode", "All Attributes", "name", "createdon"] },
+  { label: "Event Pipeline Stage", opts: ["PreValidation", "PostOperation", "MainOperation"] },
+  { label: "Execution Mode", radio: ["Synchronous", "Asynchronous"] }]},
+ "Cambio de estado = Update filtrado por statuscode. Cancelar antes de la transacción = PreValidation, y para cancelar debe ser síncrono.");
+W(3, "hrd/3-configure-custom-api-plug-in",
+ "Necesitas una operación que calcule la elegibilidad de una solicitud concreta sin modificar datos. Otros equipos no deben poder añadirle pasos. Configura la API personalizada.",
+ { title: "New Custom API", fields: [
+  { label: "Unique Name", text: "contoso_CheckEligibility" },
+  { label: "Binding Type", opts: ["Entity", "Global", "Entity Collection"] },
+  { label: "Bound Entity Logical Name", text: "contoso_request" },
+  { label: "Is Function", radio: ["Yes", "No"] },
+  { label: "Allowed Custom Processing Step Type", opts: ["None", "Async Only", "Sync and Async"] }]},
+ "Sobre un registro = enlazada a entidad. Solo lee = función. Nadie puede añadir pasos = None.");
+W(4, "evt/4-register-service-endpoints",
+ "Debes notificar a una Azure Function que valida una clave en el parámetro «code» de la URL. El usuario no debe esperar la respuesta. Completa el registro.",
+ { title: "Register New Web Hook", fields: [
+  { label: "Name", text: "AvailabilityHook" },
+  { label: "Endpoint URL", text: "https://contoso-fn.azurewebsites.net/api/availability" },
+  { label: "Authentication", opts: ["WebhookKey", "HttpHeader", "HttpQueryString"] },
+  { label: "Execution Mode del paso", radio: ["Asynchronous", "Synchronous"] }]},
+ "WebhookKey envía un único valor en la query con la clave «code», justo lo que espera la función. Asíncrono para no bloquear.");
+W(1, "alm/3-create-use-environment-variables",
+ "Una clave de API distinta por entorno no puede guardarse en Dataverse. Crea la variable de entorno.",
+ { title: "New environment variable", fields: [
+  { label: "Display name", text: "Stock API key" },
+  { label: "Data Type", opts: ["Secret", "Text", "JSON", "Data source"] },
+  { label: "Secret Store", opts: ["Azure Key Vault", "Dataverse", "Archivo de la solución"] }]},
+ "El tipo Secret guarda en la solución una referencia a Azure Key Vault, no el valor.");
+
+D(1, "arc/3-decide-business-logic-data-placement", "Para cada requisito, elige dónde poner la lógica.",
+ [["Validación que todos los canales deben cumplir y que puede revertir", ["Complemento", "Flujo de nube", "Power Fx", "Azure Function"]],
+  ["Secuencia con varios conectores sin bloquear la app", ["Flujo de nube", "Complemento", "Power Fx", "Regla de negocio"]],
+  ["Respuesta instantánea mientras el usuario escribe en una canvas app", ["Power Fx", "Complemento", "Flujo de nube", "Azure Function"]],
+  ["Cómputo pesado con una librería especializada", ["Azure Function", "Regla de negocio", "Power Fx", "Complemento"]]],
+ "Cada ubicación equilibra velocidad, transacción y reutilización.");
+D(3, "dia/2-optimize-performance-concurrency", "Completa el diseño de la integración.",
+ [["Ante una respuesta 429, el cliente debe", ["esperar Retry-After", "reintentar de inmediato", "pedir otro token"]],
+  ["Para no sobrescribir cambios de otro usuario, se envía", ["If-Match con el ETag", "If-None-Match: *", "Prefer: odata.track-changes"]],
+  ["Para que dos escrituras sean todo o nada, se usa", ["un change set", "dos solicitudes POST", "un flujo secundario"]]],
+ "Cada patrón resuelve un fallo distinto: limitación, concurrencia y transacción.");
+D(2, "cao/2-configure-content-security-policy", "Elige la directiva CSP que controla cada comportamiento de una code app.",
+ [["Llamadas fetch a un servicio externo", ["connect-src", "script-src", "img-src", "frame-ancestors"]],
+  ["Qué sitios pueden incrustar la app", ["frame-ancestors", "frame-src", "connect-src", "default-src"]],
+  ["Desde dónde se cargan scripts", ["script-src", "style-src", "connect-src", "font-src"]]],
+ "connect-src vale 'none' por defecto; frame-ancestors decide quién incrusta.");
+D(2, "pcf/2-demonstrate-lifecycle-configure-manifest", "Elige el método del ciclo de vida de PCF para cada tarea.",
+ [["Guardar la referencia a notifyOutputChanged", ["init", "updateView", "getOutputs", "destroy"]],
+  ["Repintar cuando cambian los datos del formulario", ["updateView", "init", "getOutputs", "destroy"]],
+  ["Devolver al marco el valor elegido", ["getOutputs", "updateView", "init", "destroy"]],
+  ["Quitar escuchadores de eventos", ["destroy", "init", "updateView", "getOutputs"]]],
+ "init una vez, updateView ante cambios, getOutputs para salidas, destroy para limpiar.");
+
+/* ───────── Hot area ───────── */
+H(2, "cao/2-configure-content-security-policy",
+ "Una code app no puede llamar a https://stock.contoso.example. Selecciona la directiva que hay que modificar.",
+ { title: "Content security policy", head: ["Directiva", "Valor actual"], items: [["frame-ancestors", "'self' https://*.powerapps.com"], ["script-src", "'self' <platform>"], ["img-src", "'self' data: <platform>"], ["connect-src", "'none'"], ["style-src", "'self' 'unsafe-inline'"]] },
+ [3], "Las llamadas salientes las gobierna connect-src.");
+H(1, "alm/2-manage-solution-dependencies-layers",
+ "Importaste ContosoFix con una etiqueta nueva, pero se sigue viendo la anterior. Selecciona la capa que debes quitar.",
+ { title: "Solution layers: columna «Prioridad»", head: ["Orden", "Solución", "Tipo"], items: [["4", "Active", "Unmanaged"], ["3", "ContosoFix", "Managed"], ["2", "ContosoBase", "Managed"], ["1", "System", "Managed"]] },
+ [0], "La capa Active (no administrada) queda por encima y tapa la administrada.");
+H(4, "con/4-modify-connector-behavior-runtime",
+ "Quieres enrutar las llamadas de un conector a otro host con una plantilla, sin escribir código. Selecciona la pestaña donde la añades.",
+ { title: "Custom connector: Availability", tabs: true, items: ["1. General", "2. Security", "3. Definition", "4. Code", "5. Test"] },
+ [2], "Las plantillas de directivas se añaden desde Definition con New policy.");
+H(3, "plg/2-demonstrate-event-execution-pipeline-stages",
+ "Selecciona las dos etapas en las que puedes registrar un complemento que se ejecute dentro de la transacción de la operación original.",
+ { title: "Event execution pipeline", items: ["10. PreValidation", "20. PreOperation", "30. MainOperation", "40. PostOperation"] },
+ [1, 3], "PreValidation ocurre antes de la transacción y MainOperation es de uso interno.");
+H(3, "api/4-implement-api-limit-retry-policies",
+ "Este código debe respetar los límites de protección del servicio. Selecciona la línea incorrecta.",
+ { title: "RetryHandler.cs", code: true, items: ["var response = await client.SendAsync(request);", "if (response.StatusCode == (HttpStatusCode)429)", "{", "    await Task.Delay(100);", "    response = await client.SendAsync(Clone(request));", "}"] },
+ [3], "La espera debe salir de la cabecera Retry-After, no de un valor fijo.");
+
+/* ───────── Exhibits (pestañas) ───────── */
+S(3, "plg/3-develop-plug-in-execution-context",
+ "En producción, el complemento del exhibit a veces procesa datos de otra solicitud. ¿Qué cambio lo corrige?",
+ ["Resolver el contexto en una variable local dentro de Execute", "Registrar el paso como asíncrono", "Añadir un lock alrededor de Execute", "Subir el paso a PreValidation"],
+ "Las instancias se reutilizan: el complemento debe ser sin estado.",
+ { exh: [["Código", "public class CheckAllowance : IPlugin\n{\n    private static IPluginExecutionContext context;\n\n    public void Execute(IServiceProvider provider)\n    {\n        context = (IPluginExecutionContext)\n            provider.GetService(typeof(IPluginExecutionContext));\n        Validate(context.InputParameters);\n    }\n}"]] });
+S(3, "api/4-implement-api-limit-retry-policies",
+ "Una carga masiva recibe la respuesta del exhibit. ¿Qué debe hacer el cliente?",
+ ["Esperar 37 segundos y reintentar", "Reintentar de inmediato con más conexiones", "Renovar el token de acceso", "Dar la fila por guardada y continuar"],
+ "429 indica limitación y Retry-After dice cuántos segundos esperar.",
+ { exh: [["Respuesta", "HTTP/1.1 429 Too Many Requests\nRetry-After: 37\nContent-Type: application/json"]] });
+add({ t: "hot", d: 3, ref: "hrd/2-optimize-plug-in-performance", q: "Un complemento falla en producción. Revisa los exhibits e indica si cada afirmación es verdadera.",
+ rows: [["Limitar los atributos de filtrado ayuda a evitar que el paso se vuelva a disparar.", true], ["Pasar el paso a asíncrono resuelve por sí solo el bucle.", false], ["La propiedad Depth permite detectar la reentrada.", true]],
+ exh: [["Paso registrado", "Message: Update\nPrimary Entity: contoso_request\nFiltering Attributes: (todos)\nStage: PostOperation\nMode: Synchronous"], ["Código", "request[\"contoso_checkedon\"] = DateTime.UtcNow;\nservice.Update(request);"], ["Traza", "The workflow job was canceled because the workflow that\nstarted it included an infinite loop. Depth limit reached."]],
+ ex: "El complemento actualiza la misma tabla que lo dispara y el paso no filtra columnas." });
+M(2, "pcf/3-implement-interfaces-platform-features", "Revisa el manifiesto del exhibit. ¿Qué dos afirmaciones son correctas? (Elige 2.)",
+ ["El componente declara que llama a un dominio externo", "El componente se considera premium"],
+ ["Solo puede usarse en apps model-driven", "Desactiva la CSP del entorno", "Es un componente de tipo dataset"],
+ "Un external-service-usage habilitado con dominios convierte el componente en premium.",
+ { exh: [["ControlManifest.Input.xml", "<control namespace=\"Contoso\" constructor=\"StockPicker\" version=\"1.0.0\">\n  <external-service-usage enabled=\"true\">\n    <domain>stock.contoso.example</domain>\n  </external-service-usage>\n  <property name=\"deviceId\" of-type=\"SingleLine.Text\" usage=\"bound\" />\n</control>"]] });
+S(2, "cao/6-review-content-security-policy-results",
+ "Los usuarios ven que la consulta de existencias no termina. Con la información del exhibit, ¿qué haces?",
+ ["Pedir a un administrador que añada el origen a connect-src", "Aumentar el tiempo de espera de la llamada", "Añadir una etiqueta meta que permita cualquier origen", "Volver a publicar la app sin cambios"],
+ "El navegador bloquea la llamada por CSP, que se configura en el entorno.",
+ { exh: [["Consola", "Connecting to 'https://stock.contoso-devices.example.com' violates\nthe following Content Security Policy directive: \"connect-src 'none'\""]] });
+
+O(3, "plg/5-register-plug-in-components-registration-tool", "Ordena las acciones para que un complemento nuevo compare el valor anterior de una columna al actualizar.",
+ ["Compilar el ensamblado firmado", "Registrar el ensamblado", "Registrar el paso sobre Update", "Registrar una pre-image en el paso"],
+ ["Registrar una post-image en un paso de Create", "Crear un flujo secundario"], "La imagen se registra sobre un paso, y el paso necesita el ensamblado registrado.");
+O(4, "con/2-create-custom-connector-existing-api-definition", "Ordena los pasos para poner en uso un conector a partir de una definición OpenAPI.",
+ ["Importar la definición OpenAPI", "Configurar la autenticación", "Crear el conector", "Crear una conexión y probar una operación"],
+ ["Registrar un webhook", "Publicar una tabla virtual"], "Primero se define, luego se crea y por último se prueba con una conexión.");
+M(3, "flo/3-configure-trigger-retry-policies", "Un flujo de Dataverse se ejecuta de más y falla ante cortes breves. ¿Qué dos cambios haces? (Elige 2.)",
+ ["Añadir filtro de columnas y condición de desencadenador", "Configurar una política de reintento exponencial"],
+ ["Convertirlo en recurrencia cada minuto", "Quitar el ámbito Catch", "Usar la cuenta personal de un administrador"],
+ "Filtrar evita ejecuciones innecesarias y el reintento absorbe fallos transitorios.");
 
 /* ───────── Serie Sí/No (no se puede volver atrás) ───────── */
 const escenario = "Una empresa necesita que, al aprobarse una solicitud, se notifique a un servicio externo que tarda hasta 90 segundos en responder. El guardado del usuario no debe quedar bloqueado.";

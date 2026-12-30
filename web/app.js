@@ -20,6 +20,9 @@ const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;",
 const shuffle = a => { a = a.slice(); for (let i = a.length - 1; i > 0; i--) { const j = Math.random() * (i + 1) | 0; [a[i], a[j]] = [a[j], a[i]]; } return a; };
 const unitUrl = ref => { const [m, u] = ref.split("/"); return `https://learn.microsoft.com/es-es/training/modules/${window.MODULES[m]}/${u}`; };
 const save = () => store.set(".session2", S);
+const TYPES = { single: "Opción múltiple (una respuesta)", multi: "Opción múltiple (varias respuestas)", order: "Build list (ordenar acciones)", match: "Drag and drop (arrastrar y soltar)", screen: "Active screen (ventana)", drop: "Active screen (desplegables)", code: "Active screen (código)", area: "Hot area", hot: "Tabla Sí/No", exhibit: "Con exhibits (pestañas)", yn: "Serie problema-solución" };
+const kind = q => q.exh ? "exhibit" : q.t;
+let exhTab = {};
 
 /* ───── Inicio ───── */
 function skillKeys(d) { const k = []; d.groups.forEach((g, gi) => g.items.forEach((_, i) => k.push(`${d.id}.${gi}.${i}`))); return k; }
@@ -87,24 +90,31 @@ function instance(q) {
   if (q.t === "multi") o.opts = shuffle(q.ok.concat(q.bad));
   if (q.t === "order") o.opts = shuffle(q.steps.concat(q.bad));
   if (q.t === "match") o.opts = shuffle(q.pairs.map(p => p[1]).concat(q.extraOpts));
-  if (q.t === "code") o.blanks = q.blanks.map(b => shuffle(b));
+  if (q.t === "code" || q.t === "drop") o.blanks = q.blanks.map(b => shuffle(b));
+  if (q.t === "screen") o.fields = q.win.fields.map(f => f.opts ? shuffle(f.opts) : f.radio || null);
   return o;
 }
 function startExam() {
   const cases = QS.filter(q => q.cs), series = QS.filter(q => q.series);
-  const rest = [];
+  const pool = QS.filter(q => !q.cs && !q.series), target = Object.values(QUOTA).reduce((x, y) => x + y, 0) - cases.length - series.length;
+  // Al menos dos preguntas de cada tipo; el resto se completa según el peso de cada dominio.
+  const minimum = Object.keys(TYPES).flatMap(k => shuffle(pool.filter(q => kind(q) === k)).slice(0, 2));
+  const rest = minimum.slice();
   for (const d of [1, 2, 3, 4]) {
-    const fixed = cases.concat(series).filter(q => q.d === d).length;
-    rest.push(...shuffle(QS.filter(q => q.d === d && !q.cs && !q.series)).slice(0, QUOTA[d] - fixed));
+    const have = rest.concat(cases, series).filter(q => q.d === d).length;
+    rest.push(...shuffle(pool.filter(q => q.d === d && !rest.includes(q))).slice(0, Math.max(0, QUOTA[d] - have)));
   }
+  while (rest.length > target) rest.splice(rest.indexOf(shuffle(rest.filter(q => !minimum.includes(q)))[0]), 1);
+  while (rest.length < target) rest.push(shuffle(pool.filter(q => !rest.includes(q)))[0]);
   const order = shuffle(rest).concat(series).map(q => ({ ...instance(q), sec: INDEP }))
     .concat(cases.map(q => ({ ...instance(q), sec: CASE })));
   begin({ kind: "Examen", order, endsAt: Date.now() + MINUTES * 60000 });
 }
-function startPractice(domain, count) {
-  const pool = QS.filter(q => !q.series && (domain === "all" || q.d === +domain));
+function startPractice(domain, count, type = "all") {
+  const pool = QS.filter(q => (domain === "all" || q.d === +domain) && (type === "all" ? !q.series : kind(q) === type));
   const order = shuffle(pool).slice(0, count || pool.length).map(q => ({ ...instance(q), sec: "Práctica" }));
-  begin({ kind: domain === "all" ? "Práctica: todos" : "Práctica: dominio " + domain, order, practice: true });
+  if (!order.length) return ask("Sin preguntas", "No hay preguntas de ese tipo en ese dominio.", "Aceptar", () => {}, "");
+  begin({ kind: type !== "all" ? "Práctica: " + TYPES[type] : domain === "all" ? "Práctica: todos" : "Práctica: dominio " + domain, order, practice: true });
 }
 function begin(cfg) {
   S = { ...cfg, i: 0, ans: {}, mark: {}, notes: {}, fb: {}, seen: {}, locked: {}, checked: {}, intro: {}, screen: "q", reviewing: false, finished: false };
@@ -117,6 +127,11 @@ function score(q, a) {
   if (q.t === "multi") return [a && a.length === q.ok.length && q.ok.every(x => a.includes(x)) ? 1 : 0, 1];
   if (q.t === "order") return [a && a.join("|") === q.steps.join("|") ? 1 : 0, 1];
   if (q.t === "yn") return [a === q.yes ? 1 : 0, 1];
+  if (q.t === "area") return [(a || []).filter(i => q.correct.includes(i)).length, q.correct.length];
+  if (q.t === "screen") {
+    const f = q.win.fields.map((x, i) => [x.opts || x.radio, i]).filter(x => x[0]);
+    return [f.filter(([opts, i]) => a && a[i] === opts[0]).length, f.length];
+  }
   const rows = q.t === "match" ? q.pairs.map(p => p[1]) : q.t === "hot" ? q.rows.map(r => r[1]) : q.blanks.map(b => b[0]);
   return [rows.filter((v, i) => a && a[i] === v).length, rows.length];
 }
@@ -125,47 +140,81 @@ function complete(q, a) {
   if (q.t === "multi") return a.length === q.ok.length;
   if (q.t === "order") return a.length === q.steps.length;
   if (q.t === "match" || q.t === "hot") return Object.keys(a).length === (q.pairs || q.rows).length;
-  if (q.t === "code") return Object.keys(a).length === q.blanks.length;
+  if (q.t === "code" || q.t === "drop") return Object.keys(a).length === q.blanks.length;
+  if (q.t === "area") return a.length === q.correct.length;
+  if (q.t === "screen") return Object.keys(a).length === q.win.fields.filter(f => f.opts || f.radio).length;
   return true;
 }
 
 /* ───── Vista de una pregunta ───── */
 const LETTER = "ABCDEFGH";
-function body(o, a, reveal) {
+const SERIES_NOTE = "Nota: esta pregunta forma parte de una serie con el mismo escenario. Cada una propone una solución distinta. Después de responder no podrás volver a ella y no aparecerá en la pantalla de revisión.";
+const splitter = head => `<div class="splitter" aria-hidden="true">• • • • •</div>${head ? `<h3>${head}</h3>` : ""}`;
+function stemHtml(q, flat) {
+  const text = (q.series ? `<p class="note"><strong>${SERIES_NOTE}</strong></p>` : "") + `<p class="stem">${esc(q.q)}</p>`;
+  if (!q.exh) return text;
+  const pane = (t) => `<pre class="exhibit">${esc(t)}</pre>`;
+  if (flat) return text + q.exh.map(e => `<h3>${esc(e[0])}</h3>${pane(e[1])}`).join("");
+  const at = exhTab[q.id] || 0;
+  return `<div class="tabs" role="tablist">${["Pregunta"].concat(q.exh.map(e => e[0])).map((t, i) => `<button role="tab" aria-selected="${i === at}" data-exh="${i}">${esc(t)}</button>`).join("")}</div>${at ? pane(q.exh[at - 1][1]) : text}`;
+}
+function selectBox(attr, id, opts, value, dis, label) {
+  return `<select id="${id}" ${attr} aria-label="${esc(label)}" ${dis}><option value="">Elegir ▾</option>${opts.map(v => `<option ${value === v ? "selected" : ""}>${esc(v)}</option>`).join("")}</select>`;
+}
+const mockWindow = (title, inner) => `<div class="mock"><div class="mockbar"><span>${esc(title)}</span><span class="pill">ventana simulada</span></div><div class="mockbody">${inner}</div></div>`;
+function body(o, a, reveal, pre = "", flat = false) {
   const q = BY[o.id], dis = reveal ? "disabled" : "";
-  const stem = `<p class="stem">${esc(q.q)}</p>`;
+  const stem = stemHtml(q, flat);
+  if (q.t === "drop") return stem + splitter("Área de respuesta") + `<div class="rows">${q.labels.map((l, i) =>
+    `<div class="slot"><div>${esc(l)}${reveal ? ` <span class="pill ${a && a[i] === q.blanks[i][0] ? "good" : "bad"}">Correcto: ${esc(q.blanks[i][0])}</span>` : ""}</div>${selectBox(`data-blank="${i}"`, pre + "d" + i, o.blanks[i], a && a[i], dis, l)}</div>`).join("")}</div>`;
+  if (q.t === "screen") return stem + splitter("Área de respuesta") + mockWindow(q.win.title, q.win.fields.map((f, i) => {
+    const right = (f.opts || f.radio || [])[0];
+    const mark = reveal && right !== undefined ? ` <span class="pill ${a && a[i] === right ? "good" : "bad"}">Correcto: ${esc(right)}</span>` : "";
+    const control = f.opts ? selectBox(`data-field="${i}"`, pre + "w" + i, o.fields[i], a && a[i], dis, f.label)
+      : f.radio ? `<span class="row">${f.radio.map((v, j) => `<label><input type="radio" name="${pre}w${i}" id="${pre}w${i}_${j}" data-field="${i}" value="${esc(v)}" ${a && a[i] === v ? "checked" : ""} ${dis}> ${esc(v)}</label>`).join("")}</span>`
+      : `<span class="fixed">${esc(f.text)}</span>`;
+    return `<div class="field"><span>${esc(f.label)}</span><div>${control}${mark}</div></div>`;
+  }).join(""));
+  if (q.t === "area") {
+    const chosen = a || [], w = q.win;
+    const cls = i => (chosen.includes(i) ? "on " : "") + (reveal ? (q.correct.includes(i) ? "ok" : chosen.includes(i) ? "no" : "") : "");
+    const btn = (i, inner) => `<button class="spot ${cls(i)}" data-spot="${i}" aria-pressed="${chosen.includes(i)}" ${dis}>${inner}</button>`;
+    const cells = c => [].concat(c).map(x => `<span>${esc(x)}</span>`).join("");
+    const inner = `${w.head ? `<div class="spothead">${cells(w.head)}</div>` : ""}<div class="${w.tabs ? "spottabs" : w.code ? "spotcode" : "spots"}">${w.items.map((it, i) => btn(i, w.code ? `<code>${esc(it)}</code>` : cells(it))).join("")}</div>`;
+    return stem + splitter("Área de trabajo") + `<p class="muted">Haz clic en ${q.correct.length === 1 ? "la zona correcta" : `las ${q.correct.length} zonas correctas`}.</p>` + mockWindow(w.title, inner);
+  }
   if (q.t === "single" || q.t === "multi" || q.t === "yn") {
     const multi = q.t === "multi", opts = q.t === "yn" ? [true, false] : o.opts;
     const isOk = v => q.t === "yn" ? v === q.yes : multi ? q.ok.includes(v) : v === q.opts[0];
     return stem + (multi ? `<p class="muted">Elige ${q.ok.length}.</p>` : "") + opts.map((v, i) => {
       const on = multi ? (a || []).includes(v) : a === v;
       const cls = reveal ? (isOk(v) ? "ok" : on ? "no" : "") : "";
-      return `<label class="opt ${cls}"><input type="${multi ? "checkbox" : "radio"}" name="o" id="o${i}" data-opt="${i}" ${on ? "checked" : ""} ${dis}><b>${LETTER[i]}.</b><span>${q.t === "yn" ? (v ? "Sí" : "No") : esc(v)}</span></label>`;
+      return `<label class="opt ${cls}"><input type="${multi ? "checkbox" : "radio"}" name="${pre}o" id="${pre}o${i}" data-opt="${i}" ${on ? "checked" : ""} ${dis}><b>${LETTER[i]}.</b><span>${q.t === "yn" ? (v ? "Sí" : "No") : esc(v)}</span></label>`;
     }).join("");
   }
-  if (q.t === "hot") return stem + `<div class="scroll"><table><tr><th>Afirmación</th><th>Sí</th><th>No</th></tr>${q.rows.map((r, i) =>
+  if (q.t === "hot") return stem + splitter("Área de respuesta") + `<div class="scroll"><table><tr><th>Afirmación</th><th>Sí</th><th>No</th></tr>${q.rows.map((r, i) =>
     `<tr><td>${esc(r[0])}${reveal ? ` <span class="pill ${a && a[i] === r[1] ? "good" : "bad"}">Correcto: ${r[1] ? "Sí" : "No"}</span>` : ""}</td>${[true, false].map(v =>
-      `<td><input type="radio" name="h${i}" id="h${i}${v}" data-hot="${i}" data-v="${v}" aria-label="${v ? "Sí" : "No"}" ${a && a[i] === v ? "checked" : ""} ${dis}></td>`).join("")}</tr>`).join("")}</table></div>`;
+      `<td><input type="radio" name="${pre}h${i}" id="${pre}h${i}${v}" data-hot="${i}" data-v="${v}" aria-label="${v ? "Sí" : "No"}" ${a && a[i] === v ? "checked" : ""} ${dis}></td>`).join("")}</tr>`).join("")}</table></div>`;
   if (q.t === "code") {
     let code = esc(q.code);
     o.blanks.forEach((opts, i) => {
-      code = code.replace(`{${i}}`, `<select id="c${i}" data-blank="${i}" aria-label="Hueco ${i + 1}" ${dis}><option value="">Elegir ▾</option>${opts.map(v => `<option ${a && a[i] === v ? "selected" : ""}>${esc(v)}</option>`).join("")}</select>`);
+      code = code.replace(`{${i}}`, `<select id="${pre}c${i}" data-blank="${i}" aria-label="Hueco ${i + 1}" ${dis}><option value="">Elegir ▾</option>${opts.map(v => `<option ${a && a[i] === v ? "selected" : ""}>${esc(v)}</option>`).join("")}</select>`);
     });
-    return stem + `<pre>${code}</pre>` + (reveal ? `<p class="muted">Correcto: ${q.blanks.map((b, i) => `${i + 1}) <code>${esc(b[0])}</code>`).join(" · ")}</p>` : "");
+    return stem + splitter("Área de respuesta") + `<pre>${code}</pre>` + (reveal ? `<p class="muted">Correcto: ${q.blanks.map((b, i) => `${i + 1}) <code>${esc(b[0])}</code>`).join(" · ")}</p>` : "");
   }
   if (q.t === "order") {
     const chosen = a || [], free = o.opts.filter(v => !chosen.includes(v));
-    return stem + `<p class="muted">Arrastra o pulsa los ${q.steps.length} pasos correctos y ordénalos. No todos se usan.</p><div class="cols">
-      <div><h3>Acciones</h3><div class="zone" data-drop="free">${free.map(v => `<button class="chip" draggable="${!reveal}" data-item="${o.opts.indexOf(v)}" data-add ${dis}>${esc(v)}</button>`).join("")}</div></div>
+    return stem + splitter("") + `<p class="muted">Arrastra o pulsa los ${q.steps.length} pasos correctos y ordénalos. No todos se usan.</p><div class="cols">
+      <div><h3>Acciones</h3><div class="zone" data-drop="free">${free.map(v => `<button class="chip" draggable="${!reveal}" data-item="${o.opts.indexOf(v)}" data-add ${dis}><span><i class="grip" aria-hidden="true">⠿</i> ${esc(v)}</span></button>`).join("")}</div></div>
       <div><h3>Área de respuesta</h3><div class="zone" data-drop="ans">${chosen.map((v, i) => `<div class="chip" draggable="${!reveal}" data-item="${o.opts.indexOf(v)}"><span>${i + 1}. ${esc(v)}</span>${reveal ? "" :
         `<span class="row" style="flex-wrap:nowrap"><button data-move="-1" data-pos="${i}" aria-label="Subir" ${i ? "" : "disabled"}>↑</button><button data-move="1" data-pos="${i}" aria-label="Bajar" ${i < chosen.length - 1 ? "" : "disabled"}>↓</button><button data-del="${i}" aria-label="Quitar">×</button></span>`}</div>`).join("")}</div></div></div>`
       + (reveal ? `<p class="muted">Orden correcto: ${q.steps.map((s, i) => `${i + 1}) ${esc(s)}`).join(" → ")}</p>` : "");
   }
   const used = Object.values(a || {});
   const chip = v => `<button class="chip ${picked === o.opts.indexOf(v) ? "sel" : ""}" draggable="${!reveal}" data-item="${o.opts.indexOf(v)}" data-pick ${dis}>${esc(v)}</button>`;
-  return stem + `<p class="muted">Arrastra cada opción a su lugar, o púlsala y luego pulsa el destino.</p>
-    <div class="zone" style="flex-direction:row;flex-wrap:wrap;margin-bottom:14px">${o.opts.filter(v => !used.includes(v)).map(chip).join("")}</div>
-    ${q.pairs.map((p, i) => `<div class="slot"><div>${esc(p[0])}${reveal ? ` <span class="pill ${a && a[i] === p[1] ? "good" : "bad"}">Correcto: ${esc(p[1])}</span>` : ""}</div><div class="zone" data-drop="${i}" tabindex="0" role="button" aria-label="Destino ${i + 1}">${a && a[i] !== undefined ? chip(a[i]) : ""}</div></div>`).join("")}`;
+  return stem + splitter("") + `<p class="muted">Arrastra cada opción a su lugar, o púlsala y luego pulsa el destino.</p>
+    <div class="dnd"><div><h3>${esc(q.leftHead || "Opciones")}</h3><div class="zone" data-drop="free">${o.opts.filter(v => !used.includes(v)).map(chip).join("")}</div></div>
+    <div><h3>Área de respuesta</h3>${q.pairs.map((p, i) => `<div class="slot"><div>${esc(p[0])}${reveal ? ` <span class="pill ${a && a[i] === p[1] ? "good" : "bad"}">Correcto: ${esc(p[1])}</span>` : ""}</div><div class="zone" data-drop="${i}" tabindex="0" role="button" aria-label="Destino ${i + 1}">${a && a[i] !== undefined ? chip(a[i]) : ""}</div></div>`).join("")}</div></div>`;
 }
 function explain(q) {
   return `<div class="explain"><strong>Explicación.</strong> ${esc(q.ex)}<br><a href="${unitUrl(q.ref)}" target="_blank" rel="noopener">Repasar en Microsoft Learn</a></div>`;
@@ -182,6 +231,10 @@ function lobby() {
     <div class="scroll"><table><tr><th>Tiempo</th><td>${MINUTES} minutos</td></tr><tr><th>Preguntas</th><td>${total} en total</td></tr><tr><th>Preguntas independientes</th><td>${total - nCase} (incluye una serie Sí/No de ${nSer})</td></tr><tr><th>Caso práctico</th><td>1 (${nCase} preguntas)</td></tr></table></div>
     <ul><li>Las preguntas se agrupan en secciones. No puedes volver a una sección terminada.</li><li>En la serie Sí/No la respuesta es obligatoria y no puedes volver atrás.</li><li>Si tomas una pausa, las preguntas vistas quedan bloqueadas y el reloj sigue.</li><li>No hay penalización por responder mal, así que contesta todo.</li></ul>
     <button class="primary" data-act="exam">Comenzar</button></div>
+    <div class="panel"><h2>Tipos de pregunta</h2><p>Los mismos formatos del demo del examen, con contenido del AB-400. Prueba cada uno por separado.</p>
+    <div class="scroll"><table><tr><th>Tipo</th><th>Preguntas</th><th></th></tr>${Object.keys(TYPES).map(k => `<tr><td>${TYPES[k]}</td><td>${QS.filter(q => kind(q) === k).length}</td><td><button data-try="${k}">Probar</button></td></tr>`).join("")}
+    <tr><td>Caso práctico</td><td>${nCase}</td><td class="muted">En el simulacro</td></tr></table></div>
+    <p class="muted">No se incluyen laboratorios (usan una máquina virtual real) ni el interlinear dropdown, que el demo marca como experimental.</p></div>
     <div class="panel"><h2>Práctica con respuesta inmediata</h2><p>Sin reloj. Compruebas cada respuesta y lees la explicación.</p>
     <div class="row"><label for="pd">Dominio</label><select id="pd"><option value="all">Todos</option>${DOM.map(d => `<option value="${d.id}">${d.id}. ${esc(d.name)}</option>`).join("")}</select>
     <label for="pn">Preguntas</label><select id="pn"><option>10</option><option>20</option><option value="0">Todas</option></select>
@@ -219,7 +272,7 @@ function frame(title, content, footer) {
       ${S.practice ? tool("quit", "✕", "Salir") : `<a class="tool" href="https://learn.microsoft.com/es-es/power-platform/" target="_blank" rel="noopener" title="Microsoft Learn"><i aria-hidden="true">↗</i><span>Microsoft Learn</span></a>`}
     </div>
     <div class="stage">
-      <div class="exambar"><h2>${esc(title)}</h2>${progressBar()}${clockBox()}</div>
+      <div class="exambar"><h2>${esc(title)}${S.practice && inQ ? ` <span class="pill">${TYPES[kind(q)]}</span>` : ""}</h2>${progressBar()}${clockBox()}</div>
       ${content}
       <div class="navbar">${footer}</div>
     </div></div>`;
@@ -277,7 +330,7 @@ function results() {
     <div class="row" style="margin-top:14px"><button class="primary" data-act="quit">Nueva sesión</button><a class="btn" href="#estudio">Ir a estudiar</a></div></div>
     <h2>Revisión de respuestas</h2>${S.order.map((o, i) => { const q = BY[o.id], [g, m] = score(q, S.ans[o.id]);
       return `<details class="panel"><summary><span class="pill ${g === m ? "good" : "bad"}">${g}/${m}</span> ${i + 1}. ${esc(q.q.split("\n")[0].slice(0, 90))}…</summary>
-      <div style="margin-top:12px">${q.cs ? `<p class="muted">${esc(window.CASES[q.cs].title)}: ${esc(window.CASES[q.cs].tabs.map(t => t[1]).join(" "))}</p>` : ""}${body(o, S.ans[o.id], true).replace(/(name|id)="(o|h|c)/g, `$1="r${i}$2`)}${explain(q)}${S.notes[o.id] ? `<p class="muted">Tu comentario: ${esc(S.notes[o.id])}</p>` : ""}</div></details>`; }).join("")}`;
+      <div style="margin-top:12px">${q.cs ? `<p class="muted">${esc(window.CASES[q.cs].title)}: ${esc(window.CASES[q.cs].tabs.map(t => t[1]).join(" "))}</p>` : ""}${body(o, S.ans[o.id], true, "r" + i, true)}${explain(q)}${S.notes[o.id] ? `<p class="muted">Tu comentario: ${esc(S.notes[o.id])}</p>` : ""}</div></details>`; }).join("")}`;
 }
 function finish() {
   if (!S || S.finished) return;
@@ -403,14 +456,22 @@ $app.addEventListener("click", e => {
   if (t.dataset.act) return actions[t.dataset.act]();
   if (t.dataset.jump) { const h = document.getElementById(t.dataset.jump); if (h) h.scrollIntoView(); return; }
   if (t.dataset.go !== undefined) return go(+t.dataset.go);
+  if (t.dataset.try) return startPractice("all", 0, t.dataset.try);
+  if (t.dataset.exh !== undefined) { exhTab[S.order[S.i].id] = +t.dataset.exh; return render(); }
   if (!active()) return;
   const id = S.order[S.i].id;
+  if (t.dataset.spot !== undefined) {
+    const n = +t.dataset.spot, max = BY[id].correct.length;
+    let a = (S.ans[id] || []).slice();
+    a = a.includes(n) ? a.filter(x => x !== n) : a.concat(n).slice(-max);
+    setAnswer(a.length ? a : undefined); return redraw();
+  }
   if (t.dataset.move) { const a = S.ans[id].slice(), i = +t.dataset.pos, j = i + +t.dataset.move; [a[i], a[j]] = [a[j], a[i]]; setAnswer(a); return redraw(); }
   if (t.dataset.del !== undefined) { const a = S.ans[id].filter((_, i) => i !== +t.dataset.del); setAnswer(a.length ? a : undefined); return redraw(); }
   if (t.dataset.add !== undefined) return place(+t.dataset.item, { zone: "ans" });
   if (t.dataset.pick !== undefined && picked === null) {
     const slot = t.closest("[data-drop]");
-    if (slot) return place(+t.dataset.item, { zone: "free" });
+    if (slot && slot.dataset.drop !== "free") return place(+t.dataset.item, { zone: "free" });
     picked = +t.dataset.item; return redraw();
   }
   const zone = t.closest("[data-drop]");
@@ -431,6 +492,10 @@ $app.addEventListener("change", e => {
   if (t.dataset.opt !== undefined) {
     if (q.t === "multi") setAnswer([...document.querySelectorAll("#qbody input:checked")].map(x => o.opts[+x.dataset.opt]));
     else setAnswer(q.t === "yn" ? t.dataset.opt === "0" : o.opts[+t.dataset.opt]);
+  } else if (t.dataset.field !== undefined) {
+    const a = { ...(S.ans[o.id] || {}) };
+    if (t.value) a[t.dataset.field] = t.value; else delete a[t.dataset.field];
+    setAnswer(Object.keys(a).length ? a : undefined);
   } else if (t.dataset.hot !== undefined) setAnswer({ ...(S.ans[o.id] || {}), [t.dataset.hot]: t.dataset.v === "true" });
   else if (t.dataset.blank !== undefined) {
     const a = { ...(S.ans[o.id] || {}) };
