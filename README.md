@@ -1,6 +1,8 @@
 # AB-400
 ## Sitio de estudio y simulador (`web/`)
 
+En línea: https://juanizappulla.github.io/AB-400/
+
 Abrir `web/index.html` en el navegador (no requiere servidor ni compilación).
 
 - `web/study-data.js`: fichas de las 88 habilidades de la guía oficial.
