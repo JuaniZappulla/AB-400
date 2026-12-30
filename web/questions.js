@@ -5,8 +5,8 @@ const Q = [];
 const add = (o) => { o.id = "Q" + String(Q.length + 1).padStart(3, "0"); Q.push(o); };
 const S = (d, ref, q, opts, ex, extra) => add({ t: "single", d, ref, q, opts, ex, ...extra });
 const M = (d, ref, q, ok, bad, ex, extra) => add({ t: "multi", d, ref, q, ok, bad, ex, ...extra });
-const O = (d, ref, q, steps, bad, ex) => add({ t: "order", d, ref, q, steps, bad, ex });
-const T = (d, ref, q, pairs, extraOpts, ex) => add({ t: "match", d, ref, q, pairs, extraOpts, ex });
+const O = (d, ref, q, steps, bad, ex, extra) => add({ t: "order", d, ref, q, steps, bad, ex, ...extra });
+const T = (d, ref, q, pairs, extraOpts, ex, extra) => add({ t: "match", d, ref, q, pairs, extraOpts, ex, ...extra });
 const Y = (d, ref, q, rows, ex) => add({ t: "hot", d, ref, q, rows, ex });
 const C = (d, ref, q, code, blanks, ex) => add({ t: "code", d, ref, q, code, blanks, ex });
 // Active screen con desplegables: cada fila es [etiqueta, [correcta, ...otras]]
@@ -406,7 +406,7 @@ D(2, "pcf/2-demonstrate-lifecycle-configure-manifest", "Elige el método del cic
 /* ───────── Hot area ───────── */
 H(2, "cao/2-configure-content-security-policy",
  "Una code app no puede llamar a https://stock.contoso.example. Selecciona la directiva que hay que modificar.",
- { title: "Content security policy", head: ["Directiva", "Valor actual"], items: [["frame-ancestors", "'self' https://*.powerapps.com"], ["script-src", "'self' <platform>"], ["img-src", "'self' data: <platform>"], ["connect-src", "'none'"], ["style-src", "'self' 'unsafe-inline'"]] },
+ { title: "Content security policy", mix: true, head: ["Directiva", "Valor actual"], items: [["frame-ancestors", "'self' https://*.powerapps.com"], ["script-src", "'self' <platform>"], ["img-src", "'self' data: <platform>"], ["connect-src", "'none'"], ["style-src", "'self' 'unsafe-inline'"]] },
  [3], "Las llamadas salientes las gobierna connect-src.");
 H(1, "alm/2-manage-solution-dependencies-layers",
  "Importaste ContosoFix con una etiqueta nueva, pero se sigue viendo la anterior. Selecciona la capa que debes quitar.",
@@ -418,7 +418,7 @@ H(4, "con/4-modify-connector-behavior-runtime",
  [2], "Las plantillas de directivas se añaden desde Definition con New policy.");
 H(3, "plg/2-demonstrate-event-execution-pipeline-stages",
  "Selecciona las dos etapas en las que puedes registrar un complemento que se ejecute dentro de la transacción de la operación original.",
- { title: "Event execution pipeline", items: ["10. PreValidation", "20. PreOperation", "30. MainOperation", "40. PostOperation"] },
+ { title: "Event execution pipeline", mix: true, items: ["10. PreValidation", "20. PreOperation", "30. MainOperation", "40. PostOperation"] },
  [1, 3], "PreValidation ocurre antes de la transacción y MainOperation es de uso interno.");
 H(3, "api/4-implement-api-limit-retry-policies",
  "Este código debe respetar los límites de protección del servicio. Selecciona la línea incorrecta.",
@@ -462,12 +462,15 @@ M(3, "flo/3-configure-trigger-retry-policies", "Un flujo de Dataverse se ejecuta
  ["Convertirlo en recurrencia cada minuto", "Quitar el ámbito Catch", "Usar la cuenta personal de un administrador"],
  "Filtrar evita ejecuciones innecesarias y el reintento absorbe fallos transitorios.");
 
-/* ───────── Serie Sí/No (no se puede volver atrás) ───────── */
+/* ───────── Series problema-solución (no se puede volver atrás) ───────── */
+const Z = (series, d, ref, escenario, prop, yes, ex) => add({ t: "yn", d, ref, q: escenario + "\n\nSolución propuesta: " + prop + "\n\n¿La solución cumple el objetivo?", yes, ex, series });
 const escenario = "Una empresa necesita que, al aprobarse una solicitud, se notifique a un servicio externo que tarda hasta 90 segundos en responder. El guardado del usuario no debe quedar bloqueado.";
-const Z = (prop, yes, ex) => add({ t: "yn", d: 3, ref: "hrd/2-optimize-plug-in-performance", q: escenario + "\n\nSolución propuesta: " + prop + "\n\n¿La solución cumple el objetivo?", yes, ex, series: "s1" });
-Z("Registrar un complemento síncrono en PostOperation que llame al servicio y espere la respuesta.", false, "Es síncrono: el usuario queda bloqueado hasta que el servicio responda.");
-Z("Usar un flujo de nube automatizado que se active al cambiar el estado y llame al servicio.", true, "El flujo es asíncrono y no bloquea el guardado.");
-Z("Añadir JavaScript en OnSave que llame al servicio y cancele el guardado hasta recibir respuesta.", false, "Bloquea al usuario y solo cubre el formulario.");
+const REF = "hrd/2-optimize-plug-in-performance";
+Z("s1", 3, REF, escenario, "Registrar un complemento síncrono en PostOperation que llame al servicio y espere la respuesta.", false, "Es síncrono: el usuario queda bloqueado hasta que el servicio responda.");
+Z("s1", 3, REF, escenario, "Usar un flujo de nube automatizado que se active al cambiar el estado y llame al servicio.", true, "El flujo es asíncrono y no bloquea el guardado.");
+Z("s1", 3, REF, escenario, "Añadir JavaScript en OnSave que llame al servicio y cancele el guardado hasta recibir respuesta.", false, "Bloquea al usuario y solo cubre el formulario.");
+Z("s1", 3, REF, escenario, "Registrar un complemento asíncrono en PostOperation que llame al servicio.", true, "Se ejecuta fuera de la transacción, sin bloquear al usuario, y 90 segundos están dentro del límite de 2 minutos.");
 
+window.QB = { S, M, O, T, Y, C, D, W, H, Z };
 window.QUESTIONS = Q;
 })();

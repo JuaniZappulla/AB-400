@@ -3,7 +3,6 @@
 const $app = document.getElementById("app"), $modal = document.getElementById("modal");
 const QS = window.QUESTIONS, BY = Object.fromEntries(QS.map(q => [q.id, q]));
 const DOM = window.STUDY.map(d => ({ id: d.id, name: d.name, weight: d.weight }));
-const QUOTA = { 1: 9, 2: 14, 3: 20, 4: 7 }, MINUTES = 100;
 const KEY = "ab400";
 
 const store = {
@@ -91,24 +90,36 @@ function instance(q) {
   if (q.t === "order") o.opts = shuffle(q.steps.concat(q.bad));
   if (q.t === "match") o.opts = shuffle(q.pairs.map(p => p[1]).concat(q.extraOpts));
   if (q.t === "code" || q.t === "drop") o.blanks = q.blanks.map(b => shuffle(b));
-  if (q.t === "screen") o.fields = q.win.fields.map(f => f.opts ? shuffle(f.opts) : f.radio || null);
+  if (q.t === "screen") o.fields = q.win.fields.map(f => f.opts || f.radio ? shuffle(f.opts || f.radio) : null);
+  const n = q.t === "hot" ? q.rows.length : q.t === "match" ? q.pairs.length : q.t === "drop" ? q.labels.length : q.t === "area" ? q.win.items.length : 0;
+  if (n) { const idx = [...Array(n).keys()]; o.rows = q.t === "area" && !q.win.mix ? idx : shuffle(idx); }
   return o;
 }
-function startExam() {
-  const cases = QS.filter(q => q.cs), series = QS.filter(q => q.series);
-  const pool = QS.filter(q => !q.cs && !q.series), target = Object.values(QUOTA).reduce((x, y) => x + y, 0) - cases.length - series.length;
-  // Al menos dos preguntas de cada tipo; el resto se completa según el peso de cada dominio.
-  const minimum = Object.keys(TYPES).flatMap(k => shuffle(pool.filter(q => kind(q) === k)).slice(0, 2));
+const LENGTHS = { 100: { minutes: 200, cases: 2, series: 2 }, 50: { minutes: 100, cases: 1, series: 1 } };
+const SHARE = { 1: .18, 2: .28, 3: .40, 4: .14 };
+/* Primero lo que este navegador vio menos veces; a igualdad, al azar */
+function startExam(total) {
+  const cfg = LENGTHS[total], used = store.get(".used", {});
+  const fresh = list => shuffle(list).sort((x, y) => (used[x.id] || 0) - (used[y.id] || 0));
+  const caseIds = shuffle(Object.keys(window.CASES)).slice(0, cfg.cases);
+  const seriesIds = shuffle([...new Set(QS.filter(q => q.series).map(q => q.series))]).slice(0, cfg.series);
+  const cases = caseIds.flatMap(c => shuffle(QS.filter(q => q.cs === c)));
+  const series = seriesIds.flatMap(s => shuffle(QS.filter(q => q.series === s)).slice(0, 3));
+  const pool = QS.filter(q => !q.cs && !q.series), target = total - cases.length - series.length;
+  // Al menos dos preguntas de cada formato; el resto según el peso de cada dominio.
+  const minimum = Object.keys(TYPES).flatMap(k => fresh(pool.filter(q => kind(q) === k)).slice(0, 2));
   const rest = minimum.slice();
   for (const d of [1, 2, 3, 4]) {
     const have = rest.concat(cases, series).filter(q => q.d === d).length;
-    rest.push(...shuffle(pool.filter(q => q.d === d && !rest.includes(q))).slice(0, Math.max(0, QUOTA[d] - have)));
+    rest.push(...fresh(pool.filter(q => q.d === d && !rest.includes(q))).slice(0, Math.max(0, Math.round(total * SHARE[d]) - have)));
   }
   while (rest.length > target) rest.splice(rest.indexOf(shuffle(rest.filter(q => !minimum.includes(q)))[0]), 1);
-  while (rest.length < target) rest.push(shuffle(pool.filter(q => !rest.includes(q)))[0]);
+  while (rest.length < target) rest.push(fresh(pool.filter(q => !rest.includes(q)))[0]);
   const order = shuffle(rest).concat(series).map(q => ({ ...instance(q), sec: INDEP }))
     .concat(cases.map(q => ({ ...instance(q), sec: CASE })));
-  begin({ kind: "Examen", order, endsAt: Date.now() + MINUTES * 60000 });
+  order.forEach(o => used[o.id] = (used[o.id] || 0) + 1);
+  store.set(".used", used);
+  begin({ kind: `Examen de ${total}`, order, endsAt: Date.now() + cfg.minutes * 60000 });
 }
 function startPractice(domain, count, type = "all") {
   const pool = QS.filter(q => (domain === "all" || q.d === +domain) && (type === "all" ? !q.series : kind(q) === type));
@@ -165,13 +176,13 @@ const mockWindow = (title, inner) => `<div class="mock"><div class="mockbar"><sp
 function body(o, a, reveal, pre = "", flat = false) {
   const q = BY[o.id], dis = reveal ? "disabled" : "";
   const stem = stemHtml(q, flat);
-  if (q.t === "drop") return stem + splitter("Área de respuesta") + `<div class="rows">${q.labels.map((l, i) =>
+  if (q.t === "drop") return stem + splitter("Área de respuesta") + `<div class="rows">${o.rows.map(i => [q.labels[i], i]).map(([l, i]) =>
     `<div class="slot"><div>${esc(l)}${reveal ? ` <span class="pill ${a && a[i] === q.blanks[i][0] ? "good" : "bad"}">Correcto: ${esc(q.blanks[i][0])}</span>` : ""}</div>${selectBox(`data-blank="${i}"`, pre + "d" + i, o.blanks[i], a && a[i], dis, l)}</div>`).join("")}</div>`;
   if (q.t === "screen") return stem + splitter("Área de respuesta") + mockWindow(q.win.title, q.win.fields.map((f, i) => {
     const right = (f.opts || f.radio || [])[0];
     const mark = reveal && right !== undefined ? ` <span class="pill ${a && a[i] === right ? "good" : "bad"}">Correcto: ${esc(right)}</span>` : "";
     const control = f.opts ? selectBox(`data-field="${i}"`, pre + "w" + i, o.fields[i], a && a[i], dis, f.label)
-      : f.radio ? `<span class="row">${f.radio.map((v, j) => `<label><input type="radio" name="${pre}w${i}" id="${pre}w${i}_${j}" data-field="${i}" value="${esc(v)}" ${a && a[i] === v ? "checked" : ""} ${dis}> ${esc(v)}</label>`).join("")}</span>`
+      : f.radio ? `<span class="row">${o.fields[i].map((v, j) => `<label><input type="radio" name="${pre}w${i}" id="${pre}w${i}_${j}" data-field="${i}" value="${esc(v)}" ${a && a[i] === v ? "checked" : ""} ${dis}> ${esc(v)}</label>`).join("")}</span>`
       : `<span class="fixed">${esc(f.text)}</span>`;
     return `<div class="field"><span>${esc(f.label)}</span><div>${control}${mark}</div></div>`;
   }).join(""));
@@ -180,7 +191,7 @@ function body(o, a, reveal, pre = "", flat = false) {
     const cls = i => (chosen.includes(i) ? "on " : "") + (reveal ? (q.correct.includes(i) ? "ok" : chosen.includes(i) ? "no" : "") : "");
     const btn = (i, inner) => `<button class="spot ${cls(i)}" data-spot="${i}" aria-pressed="${chosen.includes(i)}" ${dis}>${inner}</button>`;
     const cells = c => [].concat(c).map(x => `<span>${esc(x)}</span>`).join("");
-    const inner = `${w.head ? `<div class="spothead">${cells(w.head)}</div>` : ""}<div class="${w.tabs ? "spottabs" : w.code ? "spotcode" : "spots"}">${w.items.map((it, i) => btn(i, w.code ? `<code>${esc(it)}</code>` : cells(it))).join("")}</div>`;
+    const inner = `${w.head ? `<div class="spothead">${cells(w.head)}</div>` : ""}<div class="${w.tabs ? "spottabs" : w.code ? "spotcode" : "spots"}">${o.rows.map(i => btn(i, w.code ? `<code>${esc(w.items[i])}</code>` : cells(w.items[i]))).join("")}</div>`;
     return stem + splitter("Área de trabajo") + `<p class="muted">Haz clic en ${q.correct.length === 1 ? "la zona correcta" : `las ${q.correct.length} zonas correctas`}.</p>` + mockWindow(w.title, inner);
   }
   if (q.t === "single" || q.t === "multi" || q.t === "yn") {
@@ -192,7 +203,7 @@ function body(o, a, reveal, pre = "", flat = false) {
       return `<label class="opt ${cls}"><input type="${multi ? "checkbox" : "radio"}" name="${pre}o" id="${pre}o${i}" data-opt="${i}" ${on ? "checked" : ""} ${dis}><b>${LETTER[i]}.</b><span>${q.t === "yn" ? (v ? "Sí" : "No") : esc(v)}</span></label>`;
     }).join("");
   }
-  if (q.t === "hot") return stem + splitter("Área de respuesta") + `<div class="scroll"><table><tr><th>Afirmación</th><th>Sí</th><th>No</th></tr>${q.rows.map((r, i) =>
+  if (q.t === "hot") return stem + splitter("Área de respuesta") + `<div class="scroll"><table><tr><th>Afirmación</th><th>Sí</th><th>No</th></tr>${o.rows.map(i => [q.rows[i], i]).map(([r, i]) =>
     `<tr><td>${esc(r[0])}${reveal ? ` <span class="pill ${a && a[i] === r[1] ? "good" : "bad"}">Correcto: ${r[1] ? "Sí" : "No"}</span>` : ""}</td>${[true, false].map(v =>
       `<td><input type="radio" name="${pre}h${i}" id="${pre}h${i}${v}" data-hot="${i}" data-v="${v}" aria-label="${v ? "Sí" : "No"}" ${a && a[i] === v ? "checked" : ""} ${dis}></td>`).join("")}</tr>`).join("")}</table></div>`;
   if (q.t === "code") {
@@ -214,7 +225,7 @@ function body(o, a, reveal, pre = "", flat = false) {
   const chip = v => `<button class="chip ${picked === o.opts.indexOf(v) ? "sel" : ""}" draggable="${!reveal}" data-item="${o.opts.indexOf(v)}" data-pick ${dis}>${esc(v)}</button>`;
   return stem + splitter("") + `<p class="muted">Arrastra cada opción a su lugar, o púlsala y luego pulsa el destino.</p>
     <div class="dnd"><div><h3>${esc(q.leftHead || "Opciones")}</h3><div class="zone" data-drop="free">${o.opts.filter(v => !used.includes(v)).map(chip).join("")}</div></div>
-    <div><h3>Área de respuesta</h3>${q.pairs.map((p, i) => `<div class="slot"><div>${esc(p[0])}${reveal ? ` <span class="pill ${a && a[i] === p[1] ? "good" : "bad"}">Correcto: ${esc(p[1])}</span>` : ""}</div><div class="zone" data-drop="${i}" tabindex="0" role="button" aria-label="Destino ${i + 1}">${a && a[i] !== undefined ? chip(a[i]) : ""}</div></div>`).join("")}</div></div>`;
+    <div><h3>Área de respuesta</h3>${o.rows.map(i => [q.pairs[i], i]).map(([p, i]) => `<div class="slot"><div>${esc(p[0])}${reveal ? ` <span class="pill ${a && a[i] === p[1] ? "good" : "bad"}">Correcto: ${esc(p[1])}</span>` : ""}</div><div class="zone" data-drop="${i}" tabindex="0" role="button" aria-label="Destino ${i + 1}">${a && a[i] !== undefined ? chip(a[i]) : ""}</div></div>`).join("")}</div></div>`;
 }
 function explain(q) {
   return `<div class="explain"><strong>Explicación.</strong> ${esc(q.ex)}<br><a href="${unitUrl(q.ref)}" target="_blank" rel="noopener">Repasar en Microsoft Learn</a></div>`;
@@ -226,14 +237,17 @@ function casePane(q) {
 
 /* ───── Simulador ───── */
 function lobby() {
-  const nCase = QS.filter(q => q.cs).length, nSer = QS.filter(q => q.series).length, total = Object.values(QUOTA).reduce((a, b) => a + b, 0);
+  const nCase = Object.keys(window.CASES).length, nSer = new Set(QS.filter(q => q.series).map(q => q.series)).size;
   $app.innerHTML = `<div class="panel"><h1>Practicar examen</h1><h2>Simulacro completo</h2>
-    <div class="scroll"><table><tr><th>Tiempo</th><td>${MINUTES} minutos</td></tr><tr><th>Preguntas</th><td>${total} en total</td></tr><tr><th>Preguntas independientes</th><td>${total - nCase} (incluye una serie Sí/No de ${nSer})</td></tr><tr><th>Caso práctico</th><td>1 (${nCase} preguntas)</td></tr></table></div>
-    <ul><li>Las preguntas se agrupan en secciones. No puedes volver a una sección terminada.</li><li>En la serie Sí/No la respuesta es obligatoria y no puedes volver atrás.</li><li>Si tomas una pausa, las preguntas vistas quedan bloqueadas y el reloj sigue.</li><li>No hay penalización por responder mal, así que contesta todo.</li></ul>
-    <button class="primary" data-act="exam">Comenzar</button></div>
+    <p>Cada simulacro se arma al azar con un banco de ${QS.length} preguntas, ${nCase} casos prácticos y ${nSer} series Sí/No. El orden de las preguntas y de las respuestas cambia cada vez, y se priorizan las preguntas que todavía no viste.</p>
+    <div class="scroll"><table><tr><th></th><th>Completo</th><th>Corto</th></tr>
+    <tr><th>Preguntas</th><td>100</td><td>50</td></tr><tr><th>Tiempo</th><td>200 minutos</td><td>100 minutos</td></tr><tr><th>Casos prácticos</th><td>2</td><td>1</td></tr><tr><th>Series Sí/No</th><td>2</td><td>1</td></tr></table></div>
+    <ul><li>Las preguntas se agrupan en secciones. No puedes volver a una sección terminada.</li><li>En las series Sí/No la respuesta es obligatoria y no puedes volver atrás.</li><li>Si tomas una pausa, las preguntas vistas quedan bloqueadas y el reloj sigue.</li><li>No hay penalización por responder mal, así que contesta todo.</li></ul>
+    <div class="row"><button class="primary" data-act="exam100">Comenzar 100 preguntas</button><button data-act="exam50">Comenzar 50 preguntas</button></div>
+    <p class="muted" style="margin-top:8px">El examen real suele tener entre 40 y 60 preguntas en 100 minutos.</p></div>
     <div class="panel"><h2>Tipos de pregunta</h2><p>Los mismos formatos del demo del examen, con contenido del AB-400. Prueba cada uno por separado.</p>
     <div class="scroll"><table><tr><th>Tipo</th><th>Preguntas</th><th></th></tr>${Object.keys(TYPES).map(k => `<tr><td>${TYPES[k]}</td><td>${QS.filter(q => kind(q) === k).length}</td><td><button data-try="${k}">Probar</button></td></tr>`).join("")}
-    <tr><td>Caso práctico</td><td>${nCase}</td><td class="muted">En el simulacro</td></tr></table></div>
+    <tr><td>Casos prácticos</td><td>${QS.filter(q => q.cs).length}</td><td class="muted">En el simulacro</td></tr></table></div>
     <p class="muted">No se incluyen laboratorios (usan una máquina virtual real) ni el interlinear dropdown, que el demo marca como experimental.</p></div>
     <div class="panel"><h2>Práctica con respuesta inmediata</h2><p>Sin reloj. Compruebas cada respuesta y lees la explicación.</p>
     <div class="row"><label for="pd">Dominio</label><select id="pd"><option value="all">Todos</option>${DOM.map(d => `<option value="${d.id}">${d.id}. ${esc(d.name)}</option>`).join("")}</select>
@@ -399,7 +413,8 @@ function next() {
 }
 const pref = (k, v) => { prefs[k] = v; store.set(".prefs", prefs); render(); };
 const actions = {
-  exam: () => startExam(),
+  exam100: () => startExam(100),
+  exam50: () => startExam(50),
   practice: () => startPractice(document.getElementById("pd").value, +document.getElementById("pn").value),
   introdone: () => { S.intro[introKey()] = 1; go(S.i); },
   prev: () => canVisit(S.i - 1) && go(S.i - 1),
