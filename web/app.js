@@ -3,11 +3,13 @@
 const $app = document.getElementById("app"), $modal = document.getElementById("modal");
 const QS = window.QUESTIONS, BY = Object.fromEntries(QS.map(q => [q.id, q]));
 const DOM = window.STUDY.map(d => ({ id: d.id, name: d.name, weight: d.weight }));
-const KEY = "ab400";
+const KEY = window.AB400_KEY || "ab400"; // una clave por usuario cuando hay sesión
 
 const store = {
   get(k, d) { try { const v = localStorage.getItem(KEY + k); return v ? JSON.parse(v) : d; } catch (e) { return d; } },
-  set(k, v) { try { localStorage.setItem(KEY + k, JSON.stringify(v)); } catch (e) { /* sin almacenamiento */ } }
+  set(k, v) { try { localStorage.setItem(KEY + k, JSON.stringify(v)); } catch (e) { /* sin almacenamiento */ }
+    if (window.AB400_ON_SAVE) window.AB400_ON_SAVE(k);
+  }
 };
 let done = store.get(".done", {}), history_ = store.get(".history", []), S = store.get(".session2", null);
 if (S && S.order.some(o => !BY[o.id])) S = null;
@@ -351,7 +353,12 @@ function finish() {
   S.finished = true; closeModal();
   let got = 0, max = 0; S.order.forEach(o => { const [g, m] = score(BY[o.id], S.ans[o.id]); got += g; max += m; });
   history_.push({ date: new Date().toLocaleDateString("es"), kind: S.kind, pct: Math.round(100 * got / max) });
-  store.set(".history", history_); save(); render(); scrollTo(0, 0);
+  store.set(".history", history_);
+  if (window.AB400_ON_FINISH) window.AB400_ON_FINISH({
+    clientId: Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 10), kind: S.kind,
+    answers: S.order.map(o => { const [g, m] = score(BY[o.id], S.ans[o.id]); return { id: o.id, d: BY[o.id].d, g, m }; })
+  });
+  save(); render(); scrollTo(0, 0);
 }
 function clock() {
   clearInterval(tick);
@@ -538,6 +545,10 @@ function render() {
   clearInterval(tick);
   document.body.classList.toggle("in-exam", page === "simulador" && !!S && !S.finished);
   if (S && !S.practice && !S.finished && Date.now() >= S.endsAt) return finish();
+  if (location.hash === "#equipo" && window.AB400_TEAM) {
+    document.querySelectorAll("#nav a").forEach(l => l.getAttribute("href") === "#equipo" ? l.setAttribute("aria-current", "page") : l.removeAttribute("aria-current"));
+    return window.AB400_TEAM($app);
+  }
   if (page === "inicio") home();
   else if (page === "estudio") study();
   else if (!S) lobby();
